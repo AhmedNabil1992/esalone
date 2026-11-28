@@ -67,7 +67,7 @@ return [
          * Tenant database names are created like this:
          * prefix + tenant_id + suffix.
          */
-        'prefix' => 'ps_',
+        'prefix' => 'salone_',
         'suffix' => '',
 
         /**

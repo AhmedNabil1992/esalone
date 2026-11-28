@@ -24,9 +24,10 @@ class CustomerForm
                 ->maxLength(20),
 
             TextInput::make('email')
-                ->label('البريد الإلكتروني')
+                ->label('البريد الإلكتروني (اختياري)')
                 ->email()
-                ->maxLength(100),
+                ->maxLength(100)
+                ->helperText('اختياري — يُستخدم فقط إذا أرادت العميلة تسجيل الدخول لبوابة الموقع، بينما بطاقة الولاء تعمل بالاسم والهاتف فقط.'),
 
             Textarea::make('address')
                 ->label('العنوان')

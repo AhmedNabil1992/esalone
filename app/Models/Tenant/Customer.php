@@ -24,11 +24,13 @@ class Customer extends Authenticatable implements FilamentUser
         'customer_level_id',
         'is_active',
         'password',
+        'wallet_token',
     ];
 
     protected $hidden = [
         'password',
         'remember_token',
+        'wallet_token',
     ];
 
     protected $casts = [
@@ -44,6 +46,7 @@ class Customer extends Authenticatable implements FilamentUser
         return (bool) $this->is_active;
     }
 
+    /** @return BelongsTo<CustomerLevel, $this> */
     public function level(): BelongsTo
     {
         return $this->belongsTo(CustomerLevel::class, 'customer_level_id');
@@ -62,5 +65,26 @@ class Customer extends Authenticatable implements FilamentUser
     public function invoices(): HasMany
     {
         return $this->hasMany(Invoice::class, 'customer_id');
+    }
+
+    public function ensureWalletToken(): string
+    {
+        if (is_string($this->wallet_token) && preg_match('/^[a-f0-9]{64}$/', $this->wallet_token) === 1) {
+            return $this->wallet_token;
+        }
+
+        $token = bin2hex(random_bytes(32));
+        $this->forceFill(['wallet_token' => $token])->save();
+
+        return $token;
+    }
+
+    public static function normalizePhone(string $phone): string
+    {
+        $trimmed = trim($phone);
+        $hasPlus = str_starts_with($trimmed, '+');
+        $digits = preg_replace('/\D+/', '', $trimmed) ?? '';
+
+        return ($hasPlus && $digits !== '' ? '+' : '').$digits;
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Tenant;
 
+use App\Jobs\Tenant\RefreshCustomerWallet;
 use App\Models\Tenant\CashBox;
 use App\Models\Tenant\CashBoxLedgerEntry;
 use App\Models\Tenant\Customer;
@@ -106,6 +107,8 @@ class AddCustomerCreditAction
                 'description' => $payload['description'] ?? null,
                 'occurred_at' => now(),
             ]);
+
+            RefreshCustomerWallet::schedule((int) $customer->id);
 
             return $credit;
         });

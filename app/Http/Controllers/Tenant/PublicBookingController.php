@@ -7,12 +7,16 @@ use App\Actions\Tenant\CreatePublicAppointmentRequestAction;
 use App\Http\Controllers\Controller;
 use App\Models\Tenant\Appointment;
 use App\Models\Tenant\Branch;
+use App\Models\Tenant\Customer;
+use App\Models\Tenant\Offer;
 use App\Models\Tenant\SalonService;
 use App\Models\Tenant\StaffMember;
 use App\Models\Tenant\SystemConfig;
 use App\Scopes\BranchScope;
+use App\Support\Tenant\TenantClock;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 class PublicBookingController extends Controller
@@ -36,20 +40,48 @@ class PublicBookingController extends Controller
             ->where('is_active', true)
             ->orderBy('name')
             ->get(['id', 'branch_id', 'name', 'job_title']);
+
+        $offers = collect();
+        $hasOffersTable = tenancy()->initialized
+            ? Schema::connection('tenant')->hasTable('offers')
+            : Schema::hasTable('offers');
+
+        if ($hasOffersTable && $branchIds !== []) {
+            $localNow = app(TenantClock::class)->nowLocal();
+            $offers = Offer::query()
+                ->withoutGlobalScope(BranchScope::class)
+                ->whereIn('branch_id', $branchIds)
+                ->where('is_active', true)
+                ->orderBy('priority')
+                ->orderBy('id')
+                ->get()
+                ->filter(fn (Offer $offer): bool => ! $offer->campaignHasExpiredAt($localNow) && $offer->targetedCustomerLevels() === [])
+                ->values();
+        }
+
+        $requestedOffer = $offers->firstWhere('id', $request->integer('offer_id'));
         $requestedService = $services->firstWhere('id', $request->integer('service_id'));
-        $requestedBranchId = $request->integer('branch_id') ?: $requestedService?->branch_id;
-        $selectedBranchId = $branches->firstWhere('id', $requestedBranchId)?->id
-            ?? $branches->first()?->id;
-        $selectedServiceId = $requestedService?->branch_id === $selectedBranchId
-            ? $requestedService->id
-            : null;
+        $requestedBranchId = $request->integer('branch_id') ?: $requestedOffer?->branch_id ?: $requestedService?->branch_id;
+        $selectedBranch = $branches->firstWhere('id', $requestedBranchId) ?? $branches->first();
+        $selectedBranchId = $selectedBranch?->id;
+
+        $preselectedServiceIds = [];
+        if ($requestedOffer && (int) $requestedOffer->branch_id === (int) $selectedBranchId) {
+            $preselectedServiceIds = array_values(array_unique(array_filter([
+                ...array_map('intval', $requestedOffer->salon_service_ids ?? []),
+                $requestedOffer->reward_salon_service_id ? (int) $requestedOffer->reward_salon_service_id : 0,
+            ])));
+        } elseif ($requestedService && (int) $requestedService->branch_id === (int) $selectedBranchId) {
+            $preselectedServiceIds = [(int) $requestedService->id];
+        }
 
         return view('tenant.bookings.create', [
             'branches' => $branches,
             'services' => $services,
             'staffMembers' => $staffMembers,
+            'offers' => $offers,
             'selectedBranchId' => $selectedBranchId,
-            'selectedServiceId' => $selectedServiceId,
+            'preselectedServiceIds' => $preselectedServiceIds,
             'timeZone' => (string) SystemConfig::get('sys_system_time_zone', 'Africa/Cairo'),
             'shopName' => (string) SystemConfig::get('sys_shop_name', 'الصالون'),
         ]);
@@ -93,5 +125,47 @@ class PublicBookingController extends Controller
         $action->execute($token);
 
         return redirect()->route('tenant.bookings.confirmation', ['token' => $token]);
+    }
+
+    public function issueWallet(string $token): RedirectResponse
+    {
+        abort_unless(tenancy()->initialized, 404);
+
+        $appointment = Appointment::query()
+            ->withoutGlobalScope(BranchScope::class)
+            ->where('public_booking_token_hash', hash('sha256', $token))
+            ->firstOrFail();
+
+        if ($appointment->customer_id) {
+            $linked = Customer::on('tenant')->whereKey($appointment->customer_id)->where('is_active', true)->first();
+            if ($linked instanceof Customer) {
+                return redirect()->route('tenant.wallet.hub', ['token' => $linked->ensureWalletToken()]);
+            }
+        }
+
+        $rawPhone = (string) $appointment->contact_phone;
+        $normalized = Customer::normalizePhone($rawPhone);
+        $existing = WalletOnboardingController::findCustomerByPhone($rawPhone, $normalized);
+
+        if ($existing instanceof Customer) {
+            return redirect()
+                ->route('tenant.bookings.confirmation', ['token' => $token])
+                ->with('wallet_existing_phone', 'رقم هاتفك مسجّل لدينا بالفعل. اطلب رابط بطاقة الولاء من استقبال الصالون لربط بطاقتك.');
+        }
+
+        $customer = Customer::on('tenant')->create([
+            'name' => trim((string) $appointment->contact_name) ?: 'عميلة الصالون',
+            'phone' => $normalized !== '' ? $normalized : $rawPhone,
+            'email' => null,
+            'password' => null,
+            'is_active' => true,
+            'wallet_token' => bin2hex(random_bytes(32)),
+        ]);
+
+        $appointment->forceFill(['customer_id' => $customer->id])->save();
+
+        return redirect()
+            ->route('tenant.wallet.hub', ['token' => $customer->wallet_token])
+            ->with('wallet_success', 'تم تجهيز بطاقة الولاء الخاصة بك وربطها بموعدك!');
     }
 }

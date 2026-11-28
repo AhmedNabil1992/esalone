@@ -2,10 +2,10 @@
 
 namespace App\Filament\Resources\Tenant\Customers\Tables;
 
+use App\Actions\Tenant\RedeemCustomerPointsAction;
 use App\Models\Tenant\Customer;
-use App\Models\Tenant\CustomerCredit;
 use App\Models\Tenant\SystemConfig;
-use App\Models\Tenant\User;
+use App\Support\QrSvg;
 use App\Support\Tenant\WhatsAppPhoneNumber;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -21,7 +21,7 @@ use Filament\Tables\Columns\ToggleColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class CustomersTable
 {
@@ -112,6 +112,32 @@ class CustomersTable
                 ActionGroup::make([
                     ViewAction::make(),
                     EditAction::make(),
+                    Action::make('wallet_card')
+                        ->label('بطاقة الولاء (Wallet)')
+                        ->icon('heroicon-o-wallet')
+                        ->color('primary')
+                        ->modalHeading(fn (Customer $record): string => 'بطاقة الولاء — '.$record->name)
+                        ->modalSubmitAction(false)
+                        ->modalCancelActionLabel('إغلاق')
+                        ->modalContent(function (Customer $record) {
+                            $token = $record->ensureWalletToken();
+                            $hubUrl = url(route('tenant.wallet.hub', ['token' => $token], absolute: false));
+                            $phone = WhatsAppPhoneNumber::resolve(
+                                $record->phone,
+                                (string) SystemConfig::get('sys_country_code', ''),
+                            );
+                            $whatsappUrl = $phone
+                                ? 'https://wa.me/'.$phone.'?text='.rawurlencode('رابط بطاقة الولاء وحجز المواعيد السريع الخاص بك: '.$hubUrl)
+                                : null;
+
+                            return view('filament.customers.wallet-share-modal', [
+                                'customer' => $record,
+                                'hubUrl' => $hubUrl,
+                                'whatsappUrl' => $whatsappUrl,
+                                'qrSvg' => QrSvg::make($hubUrl, 190),
+                            ]);
+                        })
+                        ->visible(fn (Customer $record): bool => (bool) $record->is_active),
                     Action::make('contactForReturn')
                         ->label('دعوة للعودة عبر واتساب')
                         ->icon('heroicon-o-chat-bubble-left-right')
@@ -147,59 +173,21 @@ class CustomersTable
                                 ->helperText(fn ($record) => 'النقاط المتاحة للعميل: '.number_format($record->points, 0)),
                         ])
                         ->action(function ($record, array $data): void {
-                            $pointsToRedeem = (float) $data['points_to_redeem'];
-                            if ($pointsToRedeem > (float) $record->points) {
-                                Notification::make()
-                                    ->title('فشل العملية')
-                                    ->body('عدد النقاط المدخل أكبر من نقاط العميل المتاحة.')
-                                    ->danger()
-                                    ->send();
+                            try {
+                                $credit = app(RedeemCustomerPointsAction::class)->execute(
+                                    (int) $record->id,
+                                    (float) $data['points_to_redeem'],
+                                    fromAdministration: true,
+                                );
+                            } catch (ValidationException $exception) {
+                                Notification::make()->title($exception->getMessage())->danger()->send();
 
                                 return;
                             }
-
-                            $rate = (float) SystemConfig::get('sys_customer_points_redeem_ratio', 10);
-                            if ($rate <= 0) {
-                                $rate = 10;
-                            }
-
-                            $convertiblePoints = floor($pointsToRedeem / $rate) * $rate;
-
-                            if ($convertiblePoints <= 0) {
-                                Notification::make()
-                                    ->title('فشل العملية')
-                                    ->body("يجب استبدال عدد نقاط من مضاعفات الـ {$rate} (بحد أدنى {$rate} نقطة).")
-                                    ->danger()
-                                    ->send();
-
-                                return;
-                            }
-
-                            $moneyToAdd = round($convertiblePoints / $rate, 2);
-
-                            DB::transaction(function () use ($record, $convertiblePoints, $moneyToAdd): void {
-                                $balanceBefore = (float) $record->balance;
-                                $balanceAfter = $balanceBefore + $moneyToAdd;
-
-                                $record->points = (float) $record->points - $convertiblePoints;
-                                $record->balance = $balanceAfter;
-                                $record->save();
-
-                                CustomerCredit::create([
-                                    'branch_id' => session('active_branch_id'),
-                                    'customer_id' => $record->id,
-                                    'user_id' => auth()->id() ?? User::first()?->id,
-                                    'type' => 'redeem',
-                                    'amount' => $moneyToAdd,
-                                    'balance_before' => $balanceBefore,
-                                    'balance_after' => $balanceAfter,
-                                    'description' => 'استبدال نقاط ولاء ('.$convertiblePoints.' نقطة) بواسطة الإدارة',
-                                ]);
-                            });
 
                             Notification::make()
                                 ->title('نجاح العملية')
-                                ->body("تم تحويل {$convertiblePoints} نقطة بنجاح إلى رصيد بقيمة {$moneyToAdd} جنيه!")
+                                ->body("تم تحويل النقاط بنجاح إلى رصيد بقيمة {$credit->amount} جنيه!")
                                 ->success()
                                 ->send();
                         })

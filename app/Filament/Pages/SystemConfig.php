@@ -2,9 +2,12 @@
 
 namespace App\Filament\Pages;
 
+use App\Jobs\Tenant\ProvisionGoogleWalletClass;
 use App\Models\Tenant\CashBox;
 use App\Models\Tenant\SystemConfig as Setting;
 use App\Models\Tenant\Warehouse;
+use App\Services\Tenant\GoogleLoyaltyPass;
+use App\Services\Tenant\GoogleWalletDesign;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Closure;
 use Filament\Actions\Action;
@@ -16,12 +19,14 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Forms\Components\ViewField;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Tabs;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Illuminate\Filesystem\FilesystemAdapter;
 
@@ -47,7 +52,26 @@ class SystemConfig extends Page
     {
         // سحب القيم وتحويل الـ "1" و "0" لقيم Boolean عشان الـ Toggle يشتغل صح
         $savedSettings = Setting::pluck('value', 'key')->toArray();
+        $savedSettings['sys_google_wallet_theme'] ??= GoogleWalletDesign::theme();
+        $savedSettings['sys_google_wallet_stamp_style'] ??= GoogleWalletDesign::stampStyle();
+        $numericSettings = [
+            'round_money_new',
+            'round_money_add',
+            'round_money_close',
+            'round_invoice_step',
+            'sys_customer_points_ratio',
+            'sys_customer_points_redeem_ratio',
+            'sys_wallet_quiet_from',
+            'sys_wallet_quiet_to',
+            'sys_loyalty_visit_minimum',
+            'sys_loyalty_visit_reward_threshold',
+            'sys_loyalty_visit_reward_points',
+        ];
         foreach ($savedSettings as $key => $value) {
+            if (in_array($key, $numericSettings, true)) {
+                continue;
+            }
+
             if ($value === '1') {
                 $savedSettings[$key] = true;
             } elseif ($value === '0') {
@@ -162,6 +186,19 @@ class SystemConfig extends Page
                                             TextInput::make('round_money_close')->label('تقريب إجمالي الفاتورة')->numeric()->minValue(0.1),
                                         ]),
                                         Placeholder::make('note')->content('* ملحوظة : إذا كان التقريب إلي أعلى المبلغ أو الدقائق 2 و التقريب إلي 5 سوف يكون الناتج 5'),
+                                    ]),
+
+                                Section::make('تقريب إجمالي الفاتورة النهائية')
+                                    ->description('يقوم بتقريب الإجمالي النهائي للفاتورة لأقرب مضاعف محدد (مثل 5 جنيهات مثلاً).')
+                                    ->schema([
+                                        Grid::make(2)->schema([
+                                            Toggle::make('round_invoice_active')->label('تفعيل تقريب إجمالي الفاتورة النهائية'),
+                                            TextInput::make('round_invoice_step')
+                                                ->label('مضاعف التقريب (جنيه)')
+                                                ->integer()
+                                                ->minValue(1)
+                                                ->default(5),
+                                        ]),
                                     ]),
                             ]),
 
@@ -542,6 +579,86 @@ class SystemConfig extends Page
                                         ]),
                                 ]),
                             ]),
+
+                        // 7. تاب الولاء والمحفظة
+                        Tabs\Tab::make('الولاء والمحفظة (Wallet)')
+                            ->icon('heroicon-o-wallet')
+                            ->schema([
+                                Section::make('مكافآت زيارات الصالون والنقاط')
+                                    ->schema([
+                                        Grid::make(3)->schema([
+                                            Toggle::make('sys_loyalty_visits_enabled')->label('تفعيل احتساب زيارات الولاء'),
+                                            Toggle::make('sys_loyalty_visit_daily_limit')->label('زيارة واحدة مؤهلة يوميًا كحد أقصى')->default(true),
+                                            Toggle::make('sys_loyalty_allow_debtors')->label('السماح باستبدال النقاط عند وجود مديونية')->default(true),
+                                        ]),
+                                        Grid::make(3)->schema([
+                                            TextInput::make('sys_loyalty_visit_minimum')
+                                                ->label('الحد الأدنى للفاتورة لاحتساب الزيارة')
+                                                ->numeric()->minValue(0)->default(0)->suffix('ج.م'),
+                                            TextInput::make('sys_loyalty_visit_reward_threshold')
+                                                ->label('عدد الزيارات لاستحقاق المكافأة')
+                                                ->integer()->minValue(0)->default(0),
+                                            TextInput::make('sys_loyalty_visit_reward_points')
+                                                ->label('نقاط المكافأة عند اكتمال الزيارات')
+                                                ->integer()->minValue(0)->default(0)->suffix('نقطة'),
+                                        ]),
+                                    ]),
+
+                                Section::make('تصميم بطاقة Google Wallet باسم الصالون')
+                                    ->schema([
+                                        Grid::make(2)->schema([
+                                            Toggle::make('sys_google_wallet_enabled')->label('تفعيل Google Wallet باسم الصالون')->live(),
+                                            Toggle::make('sys_wallet_show_debt')->label('إظهار قيمة المديونية على البطاقة'),
+                                            Select::make('sys_google_wallet_theme')
+                                                ->label('لون بطاقة Google Wallet')
+                                                ->options(GoogleWalletDesign::themes())
+                                                ->default('plum')
+                                                ->live(),
+                                            Select::make('sys_google_wallet_stamp_style')
+                                                ->label('شكل أختام الزيارات')
+                                                ->options([
+                                                    'sparkle' => 'نجوم عناية وجمال',
+                                                    'rings' => 'دوائر بعلامة إنجاز',
+                                                ])
+                                                ->default('sparkle')
+                                                ->live(),
+                                        ]),
+                                        Placeholder::make('google_wallet_status')
+                                            ->label('حالة القالب لدى Google Wallet')
+                                            ->content(fn (): string => match (Setting::get('sys_google_wallet_class_status')) {
+                                                'approved' => 'القالب جاهز ومعتمد للعميلات',
+                                                'pending' => 'جاري تجهيز واعتماد القالب...',
+                                                'failed' => 'تعذر اعتماد القالب ('.(Setting::get('sys_google_wallet_class_error') ?? 'تحقق من الإعدادات').')',
+                                                default => 'غير مفعّل بعد',
+                                            }),
+                                        ViewField::make('wallet_design_preview')
+                                            ->view('filament.pages.wallet-design-preview')
+                                            ->columnSpanFull(),
+                                    ]),
+
+                                Section::make('تنبيهات العروض والموقع الجغرافي')
+                                    ->schema([
+                                        Grid::make(3)->schema([
+                                            Toggle::make('sys_wallet_offer_alerts')->label('السماح بإرسال تنبيهات عروض Wallet'),
+                                            TextInput::make('sys_wallet_quiet_from')->label('بداية ساعات الهدوء (0-23)')->integer()->minValue(0)->maxValue(23)->default(22),
+                                            TextInput::make('sys_wallet_quiet_to')->label('نهاية ساعات الهدوء (0-23)')->integer()->minValue(0)->maxValue(23)->default(10),
+                                        ]),
+                                        Toggle::make('sys_google_wallet_nearby_enabled')->label('تفعيل التذكير بالبطاقة بالقرب من الفروع')->live(),
+                                        Repeater::make('sys_google_wallet_locations')
+                                            ->label('مواقع الفروع (بحد أقصى 10 مواقع)')
+                                            ->schema([
+                                                Grid::make(2)->schema([
+                                                    TextInput::make('latitude')->label('خط العرض (Latitude)')->numeric()->required(),
+                                                    TextInput::make('longitude')->label('خط الطول (Longitude)')->numeric()->required(),
+                                                ]),
+                                                ViewField::make('map_picker')->view('filament.pages.wallet-location-map'),
+                                            ])
+                                            ->maxItems(10)
+                                            ->defaultItems(0)
+                                            ->visible(fn (Get $get): bool => (bool) $get('sys_google_wallet_nearby_enabled'))
+                                            ->columnSpanFull(),
+                                    ]),
+                            ]),
                     ]),
             ])
             ->statePath('data');
@@ -550,6 +667,9 @@ class SystemConfig extends Page
     public function save(): void
     {
         $state = $this->form->getState();
+        if (Setting::get('sys_google_wallet_enabled') === null && empty($state['sys_google_wallet_enabled'])) {
+            unset($state['sys_google_wallet_enabled']);
+        }
 
         foreach ($state as $key => $value) {
             // تحويل قيم الـ Boolean لـ "1" أو "0" للنظافة في الحفظ جوه الـ DB
@@ -563,7 +683,22 @@ class SystemConfig extends Page
             Setting::updateOrCreate(['key' => $key], ['value' => $value]);
         }
 
-        Notification::make()->title('تم حفظ كافة إعدادات الصالة بنجاح')->success()->send();
+        if (! empty($state['sys_google_wallet_enabled']) && tenant()
+            && filled(config('services.google_wallet.issuer_id'))
+            && (Setting::get('sys_google_wallet_class_status') !== 'approved'
+                || Setting::get('sys_google_wallet_class_name') !== (trim((string) ($state['sys_shop_name'] ?? '')) ?: 'بطاقة الولاء')
+                || Setting::get('sys_google_wallet_design_synced') !== GoogleWalletDesign::fingerprint()
+                || Setting::get('sys_google_wallet_branding_synced') !== hash('sha256', json_encode(GoogleLoyaltyPass::classBranding(), JSON_THROW_ON_ERROR))
+                || (Setting::get('sys_google_wallet_class_locations') ?? '[]') !== json_encode(GoogleLoyaltyPass::nearbyLocations(), JSON_THROW_ON_ERROR))) {
+            Setting::set('sys_google_wallet_class_status', 'pending');
+            rescue(function (): void {
+                ProvisionGoogleWalletClass::dispatch((string) tenant()->getTenantKey());
+            }, function (): void {
+                Setting::set('sys_google_wallet_class_status', 'failed');
+            });
+        }
+
+        Notification::make()->title('تم حفظ كافة إعدادات الصالون بنجاح')->success()->send();
     }
 
     private static function tenantUploadResolver(): Closure

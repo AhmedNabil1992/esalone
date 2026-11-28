@@ -4,10 +4,12 @@ namespace App\Actions\Tenant;
 
 use App\Models\Tenant\Appointment;
 use App\Models\Tenant\Branch;
+use App\Models\Tenant\Customer;
 use App\Models\Tenant\SalonService;
 use App\Models\Tenant\StaffMember;
 use App\Models\Tenant\SystemConfig;
 use App\Scopes\BranchScope;
+use App\Services\Tenant\SalonPromotionPricing;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -20,7 +22,7 @@ class CreatePublicAppointmentRequestAction
      * @param  array<string, mixed>  $data
      * @return array{appointment: Appointment, token: string}
      */
-    public function execute(array $data): array
+    public function execute(array $data, ?int $customerId = null): array
     {
         $validated = Validator::make($data, [
             'branch_id' => ['required', 'integer', Rule::exists('branches', 'id')],
@@ -44,7 +46,17 @@ class CreatePublicAppointmentRequestAction
 
         $startAt = $startAt->utc();
 
-        return DB::transaction(function () use ($validated, $startAt, $timeZone): array {
+        return DB::transaction(function () use ($validated, $startAt, $timeZone, $customerId): array {
+            $resolvedCustomerId = null;
+            $customerLevelId = null;
+            if ($customerId !== null) {
+                $customer = Customer::query()->with('level')->whereKey($customerId)->where('is_active', true)->firstOrFail();
+                $resolvedCustomerId = (int) $customer->getKey();
+                if ($customer->level && $customer->level->is_active) {
+                    $customerLevelId = (int) $customer->level->id;
+                }
+            }
+
             $branchId = (int) $validated['branch_id'];
             $branch = Branch::query()
                 ->where('is_active', true)
@@ -94,17 +106,25 @@ class CreatePublicAppointmentRequestAction
                 ]);
             }
 
+            $promoQuote = app(SalonPromotionPricing::class)->quote(
+                $branchId,
+                $services,
+                $startAt->copy()->setTimezone($timeZone),
+                $customerLevelId,
+            );
+
             $token = bin2hex(random_bytes(32));
             $appointment = Appointment::query()->create([
                 'branch_id' => $branchId,
                 'staff_member_id' => $staffMember->getKey(),
+                'customer_id' => $resolvedCustomerId,
                 'contact_name' => $validated['contact_name'],
                 'contact_phone' => $validated['contact_phone'],
                 'public_booking_token_hash' => hash('sha256', $token),
                 'start_at' => $startAt,
                 'end_at' => $endAt,
                 'duration_minutes' => $durationMinutes,
-                'total_price' => $services->sum('price'),
+                'total_price' => $promoQuote['net_amount'],
                 'status' => 'requested',
                 'notes' => $validated['notes'] ?? null,
             ]);

@@ -41,6 +41,8 @@ class CreateDirectSaleAction
         ?User $actor = null,
         ?float $paidAmount = null,
         bool $depositRemainderToCustomerBalance = false,
+        float $promotionDiscountAmount = 0,
+        ?string $promotionDiscountReason = null,
     ): array {
         if (empty($items)) {
             throw new RuntimeException('يجب اختيار صنف واحد على الأقل.');
@@ -66,7 +68,7 @@ class CreateDirectSaleAction
 
         $defaultCashBox = $this->resolveCashBox($cashBoxId);
 
-        return DB::transaction(function () use ($items, $customerId, $discountAmount, $actor, $activeShift, $defaultCashBox, $paidAmount, $depositRemainderToCustomerBalance): array {
+        return DB::transaction(function () use ($items, $customerId, $discountAmount, $actor, $activeShift, $defaultCashBox, $paidAmount, $depositRemainderToCustomerBalance, $promotionDiscountAmount, $promotionDiscountReason): array {
             // Calculate totals
             $subtotal = 0;
             $catalogItems = [];
@@ -89,6 +91,8 @@ class CreateDirectSaleAction
 
             $subtotal = round($subtotal, 2);
 
+            $promotionDiscountAmount = round(max(0, min($subtotal, $promotionDiscountAmount)), 2);
+
             $autoDiscount = 0.0;
             $autoDiscountReason = null;
             if ($customerId) {
@@ -96,13 +100,13 @@ class CreateDirectSaleAction
                 if ($customer && $customer->level && $customer->level->is_active) {
                     $discountPercent = (float) $customer->level->discount_percent;
                     if ($customer->level->applies_to === 'all' && $discountPercent > 0) {
-                        $autoDiscount = round(($subtotal * $discountPercent) / 100, 2);
+                        $autoDiscount = round((max(0, $subtotal - $promotionDiscountAmount) * $discountPercent) / 100, 2);
                         $autoDiscountReason = 'خصم فئة العملاء: '.$customer->level->name.' ('.number_format($discountPercent, 0).'%)';
                     }
                 }
             }
 
-            $totalDiscount = $discountAmount + $autoDiscount;
+            $totalDiscount = $discountAmount + $promotionDiscountAmount + $autoDiscount;
             if ($totalDiscount > $subtotal) {
                 $totalDiscount = $subtotal;
             }
@@ -125,7 +129,12 @@ class CreateDirectSaleAction
             $taxBase = $afterDiscount + $serviceAmount;
             $taxAmount = $taxEnabled ? round(($taxBase * $taxPercent) / 100, 2) : 0.0;
 
-            $finalAmount = round($afterDiscount + $serviceAmount + $taxAmount, 2);
+            $rawFinalAmount = round($afterDiscount + $serviceAmount + $taxAmount, 2);
+            $invoiceRoundingEnabled = in_array((string) SystemConfig::get('round_invoice_active', '0'), ['1', 'true', 'on', 'yes'], true);
+            $invoiceRoundingStep = max(1, (int) SystemConfig::get('round_invoice_step', 1));
+            $finalAmount = $invoiceRoundingEnabled && $rawFinalAmount > 0
+                ? round(round($rawFinalAmount / $invoiceRoundingStep, 0, PHP_ROUND_HALF_UP) * $invoiceRoundingStep, 2)
+                : $rawFinalAmount;
             $enteredPaidAmount = $paidAmount === null
                 ? $finalAmount
                 : round(max(0, $paidAmount), 2);
@@ -154,6 +163,13 @@ class CreateDirectSaleAction
             $invoiceNo = $this->generateInvoiceNo();
             $resolvedBranchId = $this->resolveBranchId($actor, $activeShift, $defaultCashBox);
 
+            $discountReasonParts = array_filter([
+                $discountAmount > 0 ? 'خصم مبيعات مباشرة' : null,
+                $promotionDiscountAmount > 0 ? ($promotionDiscountReason ?: 'خصم عرض الصالون') : null,
+                $autoDiscountReason,
+            ]);
+            $composedDiscountReason = $discountReasonParts !== [] ? implode(' + ', $discountReasonParts) : null;
+
             /** @var Invoice $invoice */
             $invoice = Invoice::query()->create([
                 'branch_id' => $resolvedBranchId,
@@ -168,7 +184,7 @@ class CreateDirectSaleAction
                 'order_amount' => $subtotal,
                 'subtotal' => $subtotal,
                 'discount_amount' => $totalDiscount,
-                'discount_reason' => $totalDiscount > 0 ? ($discountAmount > 0 ? 'خصم مبيعات مباشرة'.($autoDiscountReason ? ' + '.$autoDiscountReason : '') : $autoDiscountReason) : null,
+                'discount_reason' => $totalDiscount > 0 ? $composedDiscountReason : null,
                 'service_amount' => $serviceAmount,
                 'tax_amount' => $taxAmount,
                 'deposit_amount' => 0,

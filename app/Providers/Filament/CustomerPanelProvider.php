@@ -16,6 +16,7 @@ use Filament\Schemas\Schema as FilamentSchema;
 use Filament\Support\Colors\Color;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Table;
+use Filament\View\PanelsRenderHook;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -52,14 +53,14 @@ class CustomerPanelProvider extends PanelProvider
                 <div style="display: flex; align-items: center; gap: 12px; white-space: nowrap;">
                     <img src="'.asset('images/favicon.svg').'" style="height: 2.5rem; width: auto; flex-shrink: 0;" alt="Logo">
                     <span style="font-size: 1.25rem; font-weight: bold; line-height: 1;" class="text-gray-950 dark:text-white">
-                        '.$this->resolveTenantBrandName().'
+                        '.e($this->resolveTenantBrandName()).'
                     </span>
                 </div>
             '))
             ->brandLogoHeight('2.5rem')
             ->registration(CustomRegister::class)
             ->colors([
-                'primary' => Color::Emerald,
+                'primary' => Color::Rose,
             ])
             ->authGuard('customer')
             ->discoverResources(in: app_path('Filament/Customer/Resources'), for: 'App\Filament\Customer\Resources')
@@ -67,6 +68,11 @@ class CustomerPanelProvider extends PanelProvider
             ->pages([
                 Dashboard::class,
             ])
+            ->renderHook(
+                PanelsRenderHook::PAGE_HEADER_WIDGETS_AFTER,
+                fn () => view('tenant.partials.wallet-buttons', ['inCustomerPanel' => true]),
+                scopes: Dashboard::class,
+            )
             ->maxContentWidth(Width::Full)
             ->sidebarFullyCollapsibleOnDesktop(true)
             ->discoverWidgets(in: app_path('Filament/Customer/Widgets'), for: 'App\Filament\Customer\Widgets')
@@ -107,14 +113,14 @@ class CustomerPanelProvider extends PanelProvider
     {
         try {
             if (! Schema::connection('tenant')->hasTable('system_configs')) {
-                return 'PS Web';
+                return 'ESalone';
             }
 
-            $brandName = trim((string) Setting::get('sys_shop_name', 'PS Web'));
+            $brandName = trim((string) Setting::get('sys_shop_name', 'ESalone'));
 
-            return blank($brandName) ? 'PS Web' : $brandName;
+            return blank($brandName) ? 'ESalone' : $brandName;
         } catch (Throwable) {
-            return 'PS Web';
+            return 'ESalone';
         }
     }
 }

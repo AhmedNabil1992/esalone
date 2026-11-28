@@ -6,11 +6,14 @@ use App\Actions\Tenant\RedeemCustomerPointsAction;
 use App\Http\Controllers\Controller;
 use App\Models\Tenant\Branch;
 use App\Models\Tenant\InventoryGroup;
+use App\Models\Tenant\Offer;
 use App\Models\Tenant\SalonService;
 use App\Models\Tenant\SystemConfig;
 use App\Scopes\BranchScope;
+use App\Support\Tenant\TenantClock;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
@@ -74,12 +77,42 @@ class LandingPageController extends Controller
         $services = $this->uploadedServices();
         $visibility = [
             'services' => $this->booleanSetting('landing_show_services', true),
+            'offers' => $this->booleanSetting('landing_show_offers', true),
             'experience' => $this->booleanSetting('landing_show_experience', true),
             'gallery' => $this->booleanSetting('landing_show_gallery', true),
             'about' => $this->booleanSetting('landing_show_about', true),
             'contact' => $this->booleanSetting('landing_show_contact', true),
             'loyalty' => $this->booleanSetting('landing_show_loyalty', true),
         ];
+
+        $offers = collect();
+        $salonServicesById = collect();
+        $hasOffersTable = tenancy()->initialized
+            ? Schema::connection('tenant')->hasTable('offers')
+            : Schema::hasTable('offers');
+
+        if ($visibility['offers'] && $selectedBranchId > 0 && $hasOffersTable) {
+            $localNow = app(TenantClock::class)->nowLocal();
+            $offers = Offer::query()
+                ->withoutGlobalScope(BranchScope::class)
+                ->where('branch_id', $selectedBranchId)
+                ->where('is_active', true)
+                ->orderBy('priority')
+                ->orderBy('id')
+                ->get()
+                ->filter(fn (Offer $offer): bool => ! $offer->campaignHasExpiredAt($localNow) && $offer->targetedCustomerLevels() === [])
+                ->take(6)
+                ->values();
+
+            if ($offers->isNotEmpty()) {
+                $salonServicesById = SalonService::query()
+                    ->withoutGlobalScope(BranchScope::class)
+                    ->where('branch_id', $selectedBranchId)
+                    ->where('is_active', true)
+                    ->get(['id', 'branch_id', 'name', 'duration_minutes', 'price'])
+                    ->keyBy('id');
+            }
+        }
 
         // Points rate
         $pointsRate = (float) SystemConfig::get('sys_customer_points_redeem_ratio', 10);
@@ -91,6 +124,8 @@ class LandingPageController extends Controller
             'branches',
             'selectedBranchId',
             'salonServices',
+            'salonServicesById',
+            'offers',
             'shopName',
             'title',
             'description',

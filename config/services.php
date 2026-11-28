@@ -74,4 +74,20 @@ return [
         'http_verify' => env('GEMINI_HTTP_VERIFY', env('HTTP_VERIFY', true)),
     ],
 
+    'apple_wallet' => [
+        'pass_type_id' => env('APPLE_WALLET_PASS_TYPE_ID'),
+        'team_id' => env('APPLE_WALLET_TEAM_ID'),
+        'certificate' => env('APPLE_WALLET_CERTIFICATE_PATH'),
+        'key' => env('APPLE_WALLET_KEY_PATH'),
+        'key_password' => env('APPLE_WALLET_KEY_PASSWORD', ''),
+        'chain' => env('APPLE_WALLET_CHAIN_PATH'),
+        'icon' => env('APPLE_WALLET_ICON_PATH'),
+    ],
+
+    'google_wallet' => [
+        'issuer_id' => env('GOOGLE_WALLET_ISSUER_ID'),
+        'class_suffix' => env('GOOGLE_WALLET_CLASS_SUFFIX'),
+        'credentials_path' => env('GOOGLE_WALLET_CREDENTIALS_PATH'),
+    ],
+
 ];

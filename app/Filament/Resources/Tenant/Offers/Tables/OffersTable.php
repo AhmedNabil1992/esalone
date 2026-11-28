@@ -27,34 +27,34 @@ class OffersTable
                     ->searchable()
                     ->sortable(),
 
-                TextColumn::make('devices')
-                    ->label('الأجهزة')
-                    ->searchable()
-                    ->limit(40)
-                    ->tooltip(fn ($state): ?string => $state),
-
-                TextColumn::make('play_type')
-                    ->label('نوع اللعب')
-                    ->searchable()
-                    ->placeholder('الكل'),
-
-                TextColumn::make('period')
-                    ->label('المدة')
-                    ->formatStateUsing(fn ($state): string => $state ? $state.' دقيقة' : '—')
-                    ->sortable(),
+                TextColumn::make('offer_type')
+                    ->label('النوع')
+                    ->formatStateUsing(fn ($state, $record): string => $record->offerTypeLabel())
+                    ->badge(),
 
                 TextColumn::make('price')
-                    ->label('السعر')
-                    ->money()
+                    ->label('السعر / الخصم')
+                    ->formatStateUsing(fn ($state, $record): string => number_format((float) $state, 2).match ($record->discount_type) {
+                        'percentage' => ' %',
+                        'fixed_amount' => ' خصم ج.م',
+                        default => ' ج.م',
+                    })
                     ->sortable(),
 
-                TextColumn::make('time_from')
-                    ->label('من')
-                    ->time(),
+                TextColumn::make('priority')
+                    ->label('الأولوية')
+                    ->sortable()
+                    ->placeholder('100'),
 
-                TextColumn::make('time_to')
-                    ->label('إلى')
-                    ->time(),
+                TextColumn::make('starts_on')
+                    ->label('من تاريخ')
+                    ->date('Y-m-d')
+                    ->placeholder('—'),
+
+                TextColumn::make('ends_on')
+                    ->label('إلى تاريخ')
+                    ->date('Y-m-d')
+                    ->placeholder('—'),
 
                 IconColumn::make('is_active')
                     ->label('مفعّل')
