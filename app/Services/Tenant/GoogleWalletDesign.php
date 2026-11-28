@@ -35,6 +35,28 @@ final class GoogleWalletDesign
         return (self::THEMES[$theme ?? self::theme()] ?? self::THEMES['plum'])[1];
     }
 
+    /** @return array{backgroundColor: string, foregroundColor: string, labelColor: string} */
+    public static function appleColors(?string $theme = null): array
+    {
+        [, $background, $accent] = self::THEMES[$theme ?? self::theme()] ?? self::THEMES['plum'];
+
+        return [
+            'backgroundColor' => self::hexToRgb($background),
+            'foregroundColor' => 'rgb(255, 255, 255)',
+            'labelColor' => self::hexToRgb($accent),
+        ];
+    }
+
+    private static function hexToRgb(string $hex): string
+    {
+        return sprintf(
+            'rgb(%d, %d, %d)',
+            (int) hexdec(substr($hex, 1, 2)),
+            (int) hexdec(substr($hex, 3, 2)),
+            (int) hexdec(substr($hex, 5, 2)),
+        );
+    }
+
     public static function stampStyle(): string
     {
         return SystemConfig::get('sys_google_wallet_stamp_style') === 'rings' ? 'rings' : 'sparkle';

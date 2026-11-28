@@ -9,6 +9,7 @@ use App\Models\Tenant\Offer;
 use App\Models\Tenant\SystemConfig;
 use App\Scopes\BranchScope;
 use App\Services\Tenant\GoogleLoyaltyPass;
+use App\Services\Tenant\GoogleWalletDesign;
 use App\Services\Tenant\LoyaltySummary;
 use App\Support\Tenant\TenantClock;
 use Illuminate\Http\Response;
@@ -81,7 +82,9 @@ final class AppleWalletPassController
             'authenticationToken' => self::authenticationToken($serial),
             'webServiceURL' => route('tenant.customer.wallet.apple').'/service',
             'organizationName' => $organization,
+            'logoText' => $organization,
             'description' => 'بطاقة الولاء',
+            ...GoogleWalletDesign::appleColors(),
             'barcodes' => [[
                 'format' => 'PKBarcodeFormatQR',
                 'message' => 'loyalty:apple:'.$serial,

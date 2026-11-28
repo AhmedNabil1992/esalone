@@ -325,6 +325,11 @@ final class WalletLoyaltyTest extends TestCase
             self::assertSame('https://salon.example.test/wallet/'.$token.'/book', $uris['quick_booking']);
             self::assertSame('https://salon.example.test/wallet/'.$token, $uris['wallet_hub']);
 
+            $appleColors = GoogleWalletDesign::appleColors('rose');
+            self::assertSame('rgb(74, 35, 49)', $appleColors['backgroundColor']);
+            self::assertSame('rgb(255, 255, 255)', $appleColors['foregroundColor']);
+            self::assertSame('rgb(249, 168, 212)', $appleColors['labelColor']);
+
             // Record 2 visits to earn 25 bonus points
             $visits = app(LoyaltyVisits::class);
             for ($i = 1; $i <= 2; $i++) {
