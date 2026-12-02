@@ -31,9 +31,10 @@ return [
      *
      * Only relevant if you're using the domain or subdomain identification middleware.
      */
-    'central_domains' => [
-        parse_url(config('app.url'), PHP_URL_HOST) ?? parse_url(env('APP_URL'), PHP_URL_HOST),
-    ],
+    'central_domains' => array_values(array_unique(array_filter([
+        parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST) ?: null,
+        ...array_map('trim', explode(',', (string) env('TENANCY_CENTRAL_DOMAINS', ''))),
+    ]))),
 
     /**
      * Tenancy bootstrappers are executed when tenancy is initialized.
@@ -67,7 +68,7 @@ return [
          * Tenant database names are created like this:
          * prefix + tenant_id + suffix.
          */
-        'prefix' => 'salone_',
+        'prefix' => env('TENANCY_DB_PREFIX', 'salone_'),
         'suffix' => '',
 
         /**
@@ -105,7 +106,7 @@ return [
      * You can clear cache selectively by specifying the tag.
      */
     'cache' => [
-        'tag_base' => 'tenant', // This tag_base, followed by the tenant_id, will form a tag that will be applied on each cache call.
+        'tag_base' => env('TENANCY_CACHE_TAG_BASE', 'salone_tenant_'), // This tag_base, followed by the tenant_id, will form a tag that will be applied on each cache call.
     ],
 
     /**
@@ -116,7 +117,7 @@ return [
         /**
          * Each disk listed in the 'disks' array will be suffixed by the suffix_base, followed by the tenant_id.
          */
-        'suffix_base' => 'tenant',
+        'suffix_base' => env('TENANCY_FS_SUFFIX_BASE', 'salone_tenant_'),
         'disks' => [
             'local',
             'public',
@@ -165,7 +166,7 @@ return [
      * either using the Redis facade or by injecting it as a dependency.
      */
     'redis' => [
-        'prefix_base' => 'tenant', // Each key in Redis will be prepended by this prefix_base, followed by the tenant id.
+        'prefix_base' => env('TENANCY_REDIS_PREFIX_BASE', 'salone_tenant_'), // Each key in Redis will be prepended by this prefix_base, followed by the tenant id.
         'prefixed_connections' => [ // Redis connections whose keys are prefixed, to separate one tenant's keys from another.
             // 'default',
         ],
