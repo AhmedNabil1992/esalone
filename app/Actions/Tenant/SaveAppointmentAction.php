@@ -1,13 +1,17 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Actions\Tenant;
 
 use App\Models\Tenant\Appointment;
+use App\Models\Tenant\SalonPackage;
 use App\Models\Tenant\SalonService;
+use App\Models\Tenant\SalonStation;
 use App\Models\Tenant\StaffMember;
-use App\Models\Tenant\SystemConfig;
 use App\Models\Tenant\User;
 use App\Scopes\BranchScope;
+use App\Support\Tenant\TenantClock;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
@@ -25,14 +29,36 @@ class SaveAppointmentAction
     {
         $validated = Validator::make($data, [
             'branch_id' => ['required', 'integer', Rule::exists('branches', 'id')],
-            'staff_member_id' => ['required', 'integer', Rule::exists('staff_members', 'id')],
+            'staff_member_id' => ['nullable', 'integer', Rule::exists('staff_members', 'id')],
+            'salon_station_id' => ['nullable', 'integer', Rule::exists('salon_stations', 'id')],
             'customer_id' => ['nullable', 'integer', Rule::exists('customers', 'id')],
-            'service_ids' => ['required', 'array', 'min:1'],
-            'service_ids.*' => ['required', 'integer', 'distinct', Rule::exists('salon_services', 'id')],
+            'service_ids' => ['nullable', 'array'],
+            'service_ids.*' => ['required', 'integer', Rule::exists('salon_services', 'id')],
+            'package_ids' => ['nullable', 'array'],
+            'package_ids.*' => ['required', 'integer', Rule::exists('salon_packages', 'id')],
+            'service_assignments' => ['nullable', 'array'],
             'start_at' => ['required', 'date'],
             'status' => ['required', Rule::in(['requested', 'scheduled', 'confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'])],
+            'visit_type' => ['nullable', Rule::in(['appointment', 'walk_in'])],
+            'deposit_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'notes' => ['nullable', 'string', 'max:5000'],
         ])->validate();
+
+        $serviceIds = array_values(array_map('intval', $validated['service_ids'] ?? []));
+        $packageIds = array_values(array_map('intval', $validated['package_ids'] ?? []));
+
+        if ($serviceIds === [] && $packageIds === []) {
+            throw ValidationException::withMessages([
+                'service_ids' => 'اختر خدمة واحدة أو باكدج واحد على الأقل.',
+            ]);
+        }
+
+        $visitType = (string) ($validated['visit_type'] ?? 'appointment');
+        if ($visitType !== 'walk_in' && empty($validated['staff_member_id'])) {
+            throw ValidationException::withMessages([
+                'staff_member_id' => 'يرجى تحديد الموظف المسؤول عن الموعد.',
+            ]);
+        }
 
         $actor = Auth::user();
 
@@ -47,24 +73,65 @@ class SaveAppointmentAction
             throw new AuthorizationException('لا تملك صلاحية إدارة مواعيد هذا الفرع.');
         }
 
-        return DB::transaction(function () use ($validated, $appointment, $actor, $branchId): Appointment {
-            $staffMember = StaffMember::query()
-                ->withoutGlobalScope(BranchScope::class)
-                ->where('branch_id', $branchId)
-                ->where('is_active', true)
-                ->lockForUpdate()
-                ->findOrFail((int) $validated['staff_member_id']);
+        return DB::transaction(function () use ($validated, $appointment, $actor, $branchId, $serviceIds, $packageIds, $visitType): Appointment {
+            $staffMember = null;
+            if (! empty($validated['staff_member_id'])) {
+                $staffMember = StaffMember::query()
+                    ->withoutGlobalScope(BranchScope::class)
+                    ->where('branch_id', $branchId)
+                    ->where('is_active', true)
+                    ->lockForUpdate()
+                    ->findOrFail((int) $validated['staff_member_id']);
+            }
 
-            $services = SalonService::query()
-                ->withoutGlobalScope(BranchScope::class)
-                ->where('branch_id', $branchId)
-                ->where('is_active', true)
-                ->whereIn('id', $validated['service_ids'])
-                ->get();
+            $station = null;
+            if (! empty($validated['salon_station_id'])) {
+                $station = SalonStation::query()
+                    ->withoutGlobalScope(BranchScope::class)
+                    ->where('branch_id', $branchId)
+                    ->where('is_active', true)
+                    ->lockForUpdate()
+                    ->findOrFail((int) $validated['salon_station_id']);
 
-            if ($services->count() !== count($validated['service_ids'])) {
+                if ($station->status === 'maintenance') {
+                    throw ValidationException::withMessages([
+                        'salon_station_id' => 'الكرسي أو الغرفة المحددة قيد الصيانة حالياً.',
+                    ]);
+                }
+            }
+
+            $uniqueServiceIds = array_values(array_unique($serviceIds));
+            $servicesById = $uniqueServiceIds !== []
+                ? SalonService::query()
+                    ->withoutGlobalScope(BranchScope::class)
+                    ->where('branch_id', $branchId)
+                    ->where('is_active', true)
+                    ->whereIn('id', $uniqueServiceIds)
+                    ->get()
+                    ->keyBy('id')
+                : collect();
+
+            if ($servicesById->count() !== count($uniqueServiceIds)) {
                 throw ValidationException::withMessages([
                     'service_ids' => 'اختر خدمات نشطة تابعة للفرع المحدد.',
+                ]);
+            }
+
+            $uniquePackageIds = array_values(array_unique($packageIds));
+            $packagesById = $uniquePackageIds !== []
+                ? SalonPackage::query()
+                    ->withoutGlobalScope(BranchScope::class)
+                    ->where('branch_id', $branchId)
+                    ->where('is_active', true)
+                    ->whereIn('id', $uniquePackageIds)
+                    ->with('packageServices.salonService')
+                    ->get()
+                    ->keyBy('id')
+                : collect();
+
+            if ($packagesById->count() !== count($uniquePackageIds)) {
+                throw ValidationException::withMessages([
+                    'package_ids' => 'اختر باكدجات نشطة تابعة للفرع المحدد.',
                 ]);
             }
 
@@ -87,21 +154,90 @@ class SaveAppointmentAction
                 ]);
             }
 
-            $durationMinutes = (int) $services->sum('duration_minutes');
+            $linePayloads = [];
+            $durationMinutes = 0;
+            $totalPrice = 0.0;
+            $assignments = is_array($validated['service_assignments'] ?? null) ? $validated['service_assignments'] : [];
+
+            foreach ($serviceIds as $serviceId) {
+                /** @var SalonService $service */
+                $service = $servicesById->get($serviceId);
+                $lineAssignment = $assignments[$serviceId] ?? [];
+                $lineStaffId = ! empty($lineAssignment['staff_member_id'])
+                    ? (int) $lineAssignment['staff_member_id']
+                    : $staffMember?->getKey();
+                $lineStationId = ! empty($lineAssignment['salon_station_id'])
+                    ? (int) $lineAssignment['salon_station_id']
+                    : $station?->getKey();
+
+                $durationMinutes += (int) $service->duration_minutes;
+                $totalPrice += (float) $service->price;
+                $linePayloads[] = [
+                    'salon_service_id' => $service->getKey(),
+                    'staff_member_id' => $lineStaffId,
+                    'salon_station_id' => $lineStationId,
+                    'salon_package_id' => null,
+                    'service_name' => $service->name,
+                    'duration_minutes' => (int) $service->duration_minutes,
+                    'unit_price' => (float) $service->price,
+                    'status' => $validated['status'] === 'in_progress' ? 'in_progress' : ($validated['status'] === 'completed' ? 'completed' : 'pending'),
+                ];
+            }
+
+            foreach ($packageIds as $packageId) {
+                /** @var SalonPackage $package */
+                $package = $packagesById->get($packageId);
+                $allocatedLines = $package->allocatedServicePrices();
+
+                if ($allocatedLines === []) {
+                    throw ValidationException::withMessages([
+                        'package_ids' => "الباكدج «{$package->name}» لا يحتوي على خدمات.",
+                    ]);
+                }
+
+                $packageDuration = 0;
+                foreach ($allocatedLines as $allocated) {
+                    $service = $allocated['service'];
+                    $lineAssignment = $assignments['pkg_'.$packageId.'_'.$service->getKey()] ?? $assignments[$service->getKey()] ?? [];
+                    $lineStaffId = ! empty($lineAssignment['staff_member_id'])
+                        ? (int) $lineAssignment['staff_member_id']
+                        : $staffMember?->getKey();
+                    $lineStationId = ! empty($lineAssignment['salon_station_id'])
+                        ? (int) $lineAssignment['salon_station_id']
+                        : $station?->getKey();
+
+                    $packageDuration += (int) $service->duration_minutes;
+                    $totalPrice += $allocated['unit_price'];
+                    $linePayloads[] = [
+                        'salon_service_id' => $service->getKey(),
+                        'staff_member_id' => $lineStaffId,
+                        'salon_station_id' => $lineStationId,
+                        'salon_package_id' => $package->getKey(),
+                        'service_name' => $service->name.' ('.$package->name.')',
+                        'duration_minutes' => (int) $service->duration_minutes,
+                        'unit_price' => $allocated['unit_price'],
+                        'status' => $validated['status'] === 'in_progress' ? 'in_progress' : ($validated['status'] === 'completed' ? 'completed' : 'pending'),
+                    ];
+                }
+
+                $durationMinutes += max((int) $package->duration_minutes, $packageDuration);
+            }
+
+            $durationMinutes = max(1, $durationMinutes);
             $startAt = Carbon::parse($validated['start_at']);
             $endAt = $startAt->copy()->addMinutes($durationMinutes);
-            $timeZone = (string) SystemConfig::get('sys_system_time_zone', 'Africa/Cairo');
+            $timeZone = app(TenantClock::class)->timezone();
             $scheduleStartAt = Carbon::parse($validated['start_at'], $timeZone);
             $scheduleEndAt = $scheduleStartAt->copy()->addMinutes($durationMinutes);
 
-            if (in_array($validated['status'], Appointment::RESERVED_STATUSES, true)
+            if ($staffMember && $visitType !== 'walk_in' && in_array($validated['status'], Appointment::RESERVED_STATUSES, true)
                 && ! $staffMember->isAvailableDuring($scheduleStartAt, $scheduleEndAt)) {
                 throw ValidationException::withMessages([
                     'start_at' => 'الموظف لا يعمل خلال الفترة المحددة في جدول دوامه.',
                 ]);
             }
 
-            if (Appointment::hasConflict(
+            if ($staffMember && $visitType !== 'walk_in' && Appointment::hasConflict(
                 $branchId,
                 $staffMember->getKey(),
                 $startAt->toDateTimeString(),
@@ -113,33 +249,65 @@ class SaveAppointmentAction
                 ]);
             }
 
+            if ($station && SalonStation::hasConflict(
+                $branchId,
+                $station->getKey(),
+                $startAt->toDateTimeString(),
+                $endAt->toDateTimeString(),
+                $lockedAppointment->exists ? $lockedAppointment->getKey() : null,
+            )) {
+                throw ValidationException::withMessages([
+                    'salon_station_id' => 'الكرسي أو الغرفة المحددة مشغولة أو محجوزة في هذا التوقيت.',
+                ]);
+            }
+
             $lockedAppointment->fill([
                 'branch_id' => $branchId,
-                'staff_member_id' => $staffMember->getKey(),
+                'staff_member_id' => $staffMember?->getKey(),
+                'salon_station_id' => $station?->getKey(),
                 'customer_id' => $validated['customer_id'] ?? null,
                 'created_by_user_id' => $lockedAppointment->exists
                     ? $lockedAppointment->created_by_user_id
                     : $actor->getKey(),
                 'start_at' => $startAt,
                 'end_at' => $endAt,
+                'started_at' => $validated['status'] === 'in_progress'
+                    ? ($lockedAppointment->started_at ?? now())
+                    : $lockedAppointment->started_at,
+                'completed_at' => $validated['status'] === 'completed'
+                    ? ($lockedAppointment->completed_at ?? now())
+                    : $lockedAppointment->completed_at,
                 'duration_minutes' => $durationMinutes,
-                'total_price' => $services->sum('price'),
+                'total_price' => round($totalPrice, 2),
+                'deposit_amount' => round((float) ($validated['deposit_amount'] ?? 0), 2),
                 'status' => $validated['status'],
+                'visit_type' => $visitType,
                 'notes' => $validated['notes'] ?? null,
             ]);
             $lockedAppointment->save();
             $lockedAppointment->items()->delete();
 
-            foreach ($services as $service) {
-                $lockedAppointment->items()->create([
-                    'salon_service_id' => $service->getKey(),
-                    'service_name' => $service->name,
-                    'duration_minutes' => $service->duration_minutes,
-                    'unit_price' => $service->price,
-                ]);
+            foreach ($linePayloads as $payload) {
+                $lockedAppointment->items()->create($payload);
             }
 
-            return $lockedAppointment->load(['customer', 'staffMember', 'items']);
+            if ($station) {
+                if ($validated['status'] === 'in_progress') {
+                    $station->update(['status' => 'occupied']);
+                } elseif (in_array($validated['status'], ['completed', 'cancelled', 'no_show'], true) && $station->status === 'occupied') {
+                    $hasOtherActive = Appointment::withoutGlobalScope(BranchScope::class)
+                        ->where('salon_station_id', $station->getKey())
+                        ->where('id', '!=', $lockedAppointment->getKey())
+                        ->where('status', 'in_progress')
+                        ->exists();
+
+                    if (! $hasOtherActive) {
+                        $station->update(['status' => 'available']);
+                    }
+                }
+            }
+
+            return $lockedAppointment->load(['customer', 'staffMember', 'salonStation', 'items']);
         });
     }
 }

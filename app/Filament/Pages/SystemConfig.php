@@ -8,6 +8,8 @@ use App\Models\Tenant\SystemConfig as Setting;
 use App\Models\Tenant\Warehouse;
 use App\Services\Tenant\GoogleLoyaltyPass;
 use App\Services\Tenant\GoogleWalletDesign;
+use App\Support\Tenant\SalonCatalog;
+use App\Support\Tenant\TenantLocale;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Closure;
 use Filament\Actions\Action;
@@ -27,6 +29,7 @@ use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Filesystem\FilesystemAdapter;
 
@@ -54,6 +57,21 @@ class SystemConfig extends Page
         $savedSettings = Setting::pluck('value', 'key')->toArray();
         $savedSettings['sys_google_wallet_theme'] ??= GoogleWalletDesign::theme();
         $savedSettings['sys_google_wallet_stamp_style'] ??= GoogleWalletDesign::stampStyle();
+        $savedSettings['sys_wallet_card_surface'] ??= GoogleWalletDesign::cardSurfaceStyle();
+        $savedSettings['sys_wallet_page_mode'] ??= GoogleWalletDesign::pageMode();
+        foreach ([
+            'sys_wallet_show_balance',
+            'sys_wallet_show_points',
+            'sys_wallet_show_visits',
+            'sys_wallet_show_upcoming',
+            'sys_wallet_show_tier',
+            'sys_wallet_show_qr',
+            'sys_wallet_link_auto_login',
+            'sys_wallet_link_quick_book',
+            'sys_wallet_link_menu',
+        ] as $walletDefaultOnKey) {
+            $savedSettings[$walletDefaultOnKey] ??= '1';
+        }
         $numericSettings = [
             'round_money_new',
             'round_money_add',
@@ -220,17 +238,51 @@ class SystemConfig extends Page
                                 Grid::make(3)->schema([
                                     Toggle::make('sys_tax_on_direct_sales')->label('تطبيق الضريبة على : فواتير البيع المباشر'),
                                 ]),
-                                Grid::make(3)->schema([
-                                    // TextInput::make('sys_font_size_inventory')->label('حجم الخط ( مجموعات الصنف , الأصناف ) :')->numeric(),
-                                    TextInput::make('sys_cancel_order_time')->label('وقت سماح لإلغاء الأوردر :')->numeric(),
-                                    Select::make('sys_locale_currency')->label('العملة المحلية :')->options([
-                                        'EGP' => 'جنيه مصري',
-                                        'USD' => 'دولار أمريكي',
-                                        'EUR' => 'يورو',
-                                        'SAR' => 'ريال سعودي',
-                                        'AED' => 'درهم إماراتي',
-                                        // أضف المزيد من العملات حسب الحاجة
+                                Section::make('الدولة والعملة والمنطقة الزمنية ونوع النشاط')
+                                    ->description('حدد دولة التشغيل والعملة وكود الاتصال والمنطقة الزمنية لتعمل التوقيتات والفواتير والواتساب بشكل صحيح في أي بلد.')
+                                    ->schema([
+                                        Grid::make(3)->schema([
+                                            Select::make('sys_country')
+                                                ->label('الدولة :')
+                                                ->options(TenantLocale::countries())
+                                                ->default('EG')
+                                                ->searchable()
+                                                ->live()
+                                                ->afterStateUpdated(function (?string $state, Set $set): void {
+                                                    if (blank($state)) {
+                                                        return;
+                                                    }
+                                                    $defaults = TenantLocale::countryDefaults($state);
+                                                    $set('sys_locale_currency', $defaults['currency']);
+                                                    $set('sys_country_code', $defaults['dial_code']);
+                                                    $set('sys_system_time_zone', $defaults['timezone']);
+                                                }),
+                                            Select::make('sys_locale_currency')
+                                                ->label('العملة المحلية :')
+                                                ->options(TenantLocale::currencies())
+                                                ->default('EGP')
+                                                ->searchable()
+                                                ->preload(),
+                                            Select::make('sys_system_time_zone')
+                                                ->label('المنطقة الزمنية للنظام :')
+                                                ->options(TenantLocale::timezones())
+                                                ->default('Africa/Cairo')
+                                                ->searchable()
+                                                ->preload(),
+                                            TextInput::make('sys_country_code')
+                                                ->label('كود الاتصال الدولي (بدون +) :')
+                                                ->numeric()
+                                                ->placeholder('20 / 966 / 971'),
+                                            Select::make('sys_salon_audience')
+                                                ->label('نوع المركز / الصالون :')
+                                                ->options(SalonCatalog::genderScopes())
+                                                ->default('unisex'),
+                                            TextInput::make('sys_cancel_order_time')
+                                                ->label('وقت سماح لإلغاء الأوردر :')
+                                                ->numeric(),
+                                        ]),
                                     ]),
+                                Grid::make(3)->schema([
                                     Select::make('sys_default_cashbox')->label('الخزنة الإفتراضية :')->options(function () {
                                         return CashBox::pluck('name', 'id');
                                     })->searchable()->preload(),
@@ -238,26 +290,6 @@ class SystemConfig extends Page
                                         // جلب المخازن من قاعدة البيانات
                                         return Warehouse::pluck('name', 'id');
                                     })->searchable()->preload(),
-                                    // TextInput::make('sys_customer_points_ratio')->label('نسبة النقاط للعميل (1) :')->numeric()->default(1),
-                                    // TextInput::make('sys_customer_points_redeem_ratio')->label('نسبة استبدال النقاط للعميل (2) :')->numeric()->default(1),
-                                    Select::make('sys_system_time_zone')->label('التوقيت المحلي للنظام')->options([
-                                        'Africa/Cairo' => 'مصر - القاهرة',
-                                        'Asia/Riyadh' => 'السعودية - الرياض',
-                                        'Asia/Dubai' => 'الإمارات - دبي',
-                                        'Asia/Kuwait' => 'الكويت - العاصمة',
-                                        'Asia/Qatar' => 'قطر - الدوحة',
-                                        'Asia/Bahrain' => 'البحرين - المنامة',
-                                        'Asia/Muscat' => 'عُمان - مسقط',
-                                        'Asia/Baghdad' => 'العراق - بغداد',
-                                        'Asia/Amman' => 'الأردن - عمان',
-                                        'Asia/Beirut' => 'لبنان - بيروت',
-                                        'Asia/Damascus' => 'سوريا - دمشق',
-                                        'Africa/Tripoli' => 'ليبيا - طرابلس',
-                                        'Africa/Tunis' => 'تونس - العاصمة',
-                                        'Africa/Algiers' => 'الجزائر - العاصمة',
-                                        'Africa/Casablanca' => 'المغرب - الدار البيضاء',
-                                        'Africa/Khartoum' => 'السودان - الخرطوم',
-                                    ])->searchable()->preload(),
                                 ]),
                                 Section::make('نقاط العملاء')->schema([
                                     Grid::make(3)->schema([
@@ -345,13 +377,9 @@ class SystemConfig extends Page
                                 Section::make('إرسال الفواتير عبر الواتساب')
                                     ->description('تفعيل إرسال فواتير المبيعات تلقائياً للعملاء عبر الواتساب')
                                     ->schema([
-                                        Grid::make(2)->schema([
+                                        Grid::make(1)->schema([
                                             Toggle::make('sys_whatsapp_enabled')
                                                 ->label('تفعيل إرسال الفواتير عبر الواتساب'),
-                                            TextInput::make('sys_country_code')
-                                                ->label('كود الدولة الافتراضي (مثال: 2 لمصر) :')
-                                                ->numeric()
-                                                ->placeholder('2'),
                                         ]),
                                     ]),
                                 Section::make('تنبيهات الحجوزات')
@@ -584,7 +612,161 @@ class SystemConfig extends Page
                         Tabs\Tab::make('الولاء والمحفظة (Wallet)')
                             ->icon('heroicon-o-wallet')
                             ->schema([
-                                Section::make('مكافآت زيارات الصالون والنقاط')
+                                Section::make('هوية بطاقة الولاء والمحتوى')
+                                    ->description('تحكم في الاسم والشعار ونصوص الترحيب الخاصة ببطاقة الولاء الرقمية وصفحة التسجيل.')
+                                    ->schema([
+                                        Grid::make(3)->schema([
+                                            TextInput::make('sys_wallet_program_title')
+                                                ->label('اسم البطاقة / البرنامج')
+                                                ->placeholder('اتركه فارغاً لاستخدام اسم المركز')
+                                                ->maxLength(50)
+                                                ->live(onBlur: true),
+                                            TextInput::make('sys_wallet_card_subtitle')
+                                                ->label('العنوان الفرعي على البطاقة')
+                                                ->placeholder('بطاقة العضوية والولاء')
+                                                ->maxLength(60)
+                                                ->live(onBlur: true),
+                                            TextInput::make('sys_wallet_default_tier_label')
+                                                ->label('اسم الفئة الافتراضية للعملاء')
+                                                ->placeholder('عضو مميز / VIP')
+                                                ->maxLength(40)
+                                                ->live(onBlur: true),
+                                        ]),
+                                        Grid::make(2)->schema([
+                                            TextInput::make('sys_wallet_join_heading')
+                                                ->label('عنوان صفحة التسجيل للـ Wallet')
+                                                ->placeholder('بطاقة ولائك الخاصة في ثوانٍ')
+                                                ->maxLength(90)
+                                                ->live(onBlur: true),
+                                            TextInput::make('sys_wallet_join_subtitle')
+                                                ->label('وصف صفحة التسجيل')
+                                                ->placeholder('سجّل اسمك ورقم هاتفك ورمز PIN السريع لإضافة بطاقتك...')
+                                                ->maxLength(220)
+                                                ->live(onBlur: true),
+                                        ]),
+                                        Grid::make(2)->schema([
+                                            FileUpload::make('sys_wallet_logo')
+                                                ->label('شعار بطاقة الولاء (مربّع)')
+                                                ->helperText('اختياري — إذا تُرك فارغاً يُستخدم شعار الصفحة الرئيسية أو شعار الفاتورة.')
+                                                ->image()
+                                                ->disk('public')
+                                                ->directory('wallet-branding')
+                                                ->visibility('public')
+                                                ->maxSize(2048)
+                                                ->getUploadedFileUsing(self::tenantUploadResolver())
+                                                ->imageEditor(),
+                                            FileUpload::make('sys_wallet_hero_image')
+                                                ->label('صورة الغلاف في Google Wallet')
+                                                ->helperText('اختياري — صورة عريضة تظهر في أعلى تفاصيل بطاقة Google Wallet.')
+                                                ->image()
+                                                ->disk('public')
+                                                ->directory('wallet-branding')
+                                                ->visibility('public')
+                                                ->maxSize(3072)
+                                                ->getUploadedFileUsing(self::tenantUploadResolver())
+                                                ->imageEditor(),
+                                        ]),
+                                    ]),
+
+                                Section::make('المظهر والألوان وأختام الزيارات + المعاينة الحية')
+                                    ->description('صمّم شكل البطاقة ليناسب نشاطك (حلاقة، تجميل، سبا) وشاهد النتيجة مباشرة قبل الحفظ.')
+                                    ->schema([
+                                        Grid::make(3)->schema([
+                                            Toggle::make('sys_google_wallet_enabled')->label('تفعيل Google Wallet باسم المركز')->live(),
+                                            Select::make('sys_google_wallet_theme')
+                                                ->label('النمط اللوني الجاهز')
+                                                ->options(GoogleWalletDesign::themes())
+                                                ->default('plum')
+                                                ->searchable()
+                                                ->live(),
+                                            Select::make('sys_wallet_card_surface')
+                                                ->label('خامة وتأثير سطح البطاقة')
+                                                ->options(GoogleWalletDesign::cardSurfaceStyles())
+                                                ->default('mesh')
+                                                ->live(),
+                                            Select::make('sys_wallet_page_mode')
+                                                ->label('وضع صفحة الولاء على الويب')
+                                                ->options(GoogleWalletDesign::pageModes())
+                                                ->default('light')
+                                                ->live(),
+                                            Select::make('sys_google_wallet_stamp_style')
+                                                ->label('شكل أختام الزيارات')
+                                                ->options(GoogleWalletDesign::stampStyles())
+                                                ->default('sparkle')
+                                                ->live(),
+                                            Placeholder::make('google_wallet_status')
+                                                ->label('حالة القالب لدى Google Wallet')
+                                                ->content(fn (): string => match (Setting::get('sys_google_wallet_class_status')) {
+                                                    'approved' => 'القالب جاهز ومعتمد للعملاء',
+                                                    'pending' => 'جاري تجهيز واعتماد القالب...',
+                                                    'failed' => 'تعذر اعتماد القالب ('.(Setting::get('sys_google_wallet_class_error') ?? 'تحقق من الإعدادات').')',
+                                                    default => 'غير مفعّل بعد',
+                                                }),
+                                        ]),
+                                        Grid::make(4)->schema([
+                                            ColorPicker::make('sys_wallet_custom_bg')
+                                                ->label('لون البطاقة الأساسي (اختياري)')
+                                                ->rules(['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'])
+                                                ->live(),
+                                            ColorPicker::make('sys_wallet_custom_bg_secondary')
+                                                ->label('لون التدرج الثانوي (اختياري)')
+                                                ->rules(['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'])
+                                                ->live(),
+                                            ColorPicker::make('sys_wallet_custom_accent')
+                                                ->label('اللون المميز / الأيقونات (اختياري)')
+                                                ->rules(['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'])
+                                                ->live(),
+                                            ColorPicker::make('sys_wallet_custom_text')
+                                                ->label('لون النص على البطاقة (اختياري)')
+                                                ->rules(['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'])
+                                                ->live(),
+                                        ]),
+                                        ViewField::make('wallet_design_preview')
+                                            ->view('filament.pages.wallet-design-preview')
+                                            ->columnSpanFull(),
+                                    ]),
+
+                                Section::make('العناصر والأزرار الظاهرة على البطاقة')
+                                    ->description('فعّل أو أخفِ أي خانة بيانات أو زر من أزرار الوصول السريع على البطاقة.')
+                                    ->schema([
+                                        Grid::make(4)->schema([
+                                            Toggle::make('sys_wallet_show_balance')->label('إظهار الرصيد المتاح')->default(true)->live(),
+                                            Toggle::make('sys_wallet_show_points')->label('إظهار نقاط الولاء')->default(true)->live(),
+                                            Toggle::make('sys_wallet_show_visits')->label('إظهار عدد الزيارات')->default(true)->live(),
+                                            Toggle::make('sys_wallet_show_upcoming')->label('إظهار المواعيد القادمة')->default(true)->live(),
+                                            Toggle::make('sys_wallet_show_tier')->label('إظهار شارة الفئة')->default(true)->live(),
+                                            Toggle::make('sys_wallet_show_qr')->label('إظهار رمز QR')->default(true)->live(),
+                                            Toggle::make('sys_wallet_show_debt')->label('إظهار قيمة المديونية على البطاقة'),
+                                        ]),
+                                        Grid::make(3)->schema([
+                                            Toggle::make('sys_wallet_link_auto_login')->label('زر الدخول المباشر لحساب الموقع')->default(true)->live(),
+                                            Toggle::make('sys_wallet_link_quick_book')->label('زر الحجز السريع من البطاقة')->default(true)->live(),
+                                            Toggle::make('sys_wallet_link_menu')->label('رابط قائمة الخدمات والمنتجات')->default(true)->live(),
+                                        ]),
+                                        Grid::make(3)->schema([
+                                            TextInput::make('sys_wallet_custom_link_label')
+                                                ->label('عنوان زر/رابط مخصص (اختياري)')
+                                                ->placeholder('مثال: تواصل واتساب أو إنستجرام')
+                                                ->maxLength(40)
+                                                ->live(onBlur: true),
+                                            TextInput::make('sys_wallet_custom_link_url')
+                                                ->label('الرابط المخصص (https://)')
+                                                ->url()
+                                                ->maxLength(255)
+                                                ->live(onBlur: true),
+                                            TextInput::make('sys_wallet_support_phone')
+                                                ->label('رقم خدمة العملاء على ظهر البطاقة')
+                                                ->tel()
+                                                ->maxLength(30),
+                                        ]),
+                                        Textarea::make('sys_wallet_card_terms')
+                                            ->label('شروط أو ملاحظة أسفل بطاقة الولاء (اختياري)')
+                                            ->rows(2)
+                                            ->maxLength(300)
+                                            ->columnSpanFull(),
+                                    ]),
+
+                                Section::make('مكافآت الزيارات والنقاط')
                                     ->schema([
                                         Grid::make(3)->schema([
                                             Toggle::make('sys_loyalty_visits_enabled')->label('تفعيل احتساب زيارات الولاء'),
@@ -594,7 +776,7 @@ class SystemConfig extends Page
                                         Grid::make(3)->schema([
                                             TextInput::make('sys_loyalty_visit_minimum')
                                                 ->label('الحد الأدنى للفاتورة لاحتساب الزيارة')
-                                                ->numeric()->minValue(0)->default(0)->suffix('ج.م'),
+                                                ->numeric()->minValue(0)->default(0)->suffix(fn (): string => TenantLocale::currencySymbol()),
                                             TextInput::make('sys_loyalty_visit_reward_threshold')
                                                 ->label('عدد الزيارات لاستحقاق المكافأة')
                                                 ->integer()->minValue(0)->default(0),
@@ -602,38 +784,6 @@ class SystemConfig extends Page
                                                 ->label('نقاط المكافأة عند اكتمال الزيارات')
                                                 ->integer()->minValue(0)->default(0)->suffix('نقطة'),
                                         ]),
-                                    ]),
-
-                                Section::make('تصميم بطاقة Google Wallet باسم الصالون')
-                                    ->schema([
-                                        Grid::make(2)->schema([
-                                            Toggle::make('sys_google_wallet_enabled')->label('تفعيل Google Wallet باسم الصالون')->live(),
-                                            Toggle::make('sys_wallet_show_debt')->label('إظهار قيمة المديونية على البطاقة'),
-                                            Select::make('sys_google_wallet_theme')
-                                                ->label('لون بطاقة Google Wallet')
-                                                ->options(GoogleWalletDesign::themes())
-                                                ->default('plum')
-                                                ->live(),
-                                            Select::make('sys_google_wallet_stamp_style')
-                                                ->label('شكل أختام الزيارات')
-                                                ->options([
-                                                    'sparkle' => 'نجوم عناية وجمال',
-                                                    'rings' => 'دوائر بعلامة إنجاز',
-                                                ])
-                                                ->default('sparkle')
-                                                ->live(),
-                                        ]),
-                                        Placeholder::make('google_wallet_status')
-                                            ->label('حالة القالب لدى Google Wallet')
-                                            ->content(fn (): string => match (Setting::get('sys_google_wallet_class_status')) {
-                                                'approved' => 'القالب جاهز ومعتمد للعميلات',
-                                                'pending' => 'جاري تجهيز واعتماد القالب...',
-                                                'failed' => 'تعذر اعتماد القالب ('.(Setting::get('sys_google_wallet_class_error') ?? 'تحقق من الإعدادات').')',
-                                                default => 'غير مفعّل بعد',
-                                            }),
-                                        ViewField::make('wallet_design_preview')
-                                            ->view('filament.pages.wallet-design-preview')
-                                            ->columnSpanFull(),
                                     ]),
 
                                 Section::make('تنبيهات العروض والموقع الجغرافي')
@@ -686,7 +836,7 @@ class SystemConfig extends Page
         if (! empty($state['sys_google_wallet_enabled']) && tenant()
             && filled(config('services.google_wallet.issuer_id'))
             && (Setting::get('sys_google_wallet_class_status') !== 'approved'
-                || Setting::get('sys_google_wallet_class_name') !== (trim((string) ($state['sys_shop_name'] ?? '')) ?: 'بطاقة الولاء')
+                || Setting::get('sys_google_wallet_class_name') !== GoogleWalletDesign::programTitle()
                 || Setting::get('sys_google_wallet_design_synced') !== GoogleWalletDesign::fingerprint()
                 || Setting::get('sys_google_wallet_branding_synced') !== hash('sha256', json_encode(GoogleLoyaltyPass::classBranding(), JSON_THROW_ON_ERROR))
                 || (Setting::get('sys_google_wallet_class_locations') ?? '[]') !== json_encode(GoogleLoyaltyPass::nearbyLocations(), JSON_THROW_ON_ERROR))) {

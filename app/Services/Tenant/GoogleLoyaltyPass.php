@@ -6,6 +6,7 @@ namespace App\Services\Tenant;
 
 use App\Models\Tenant\Customer;
 use App\Models\Tenant\SystemConfig;
+use App\Support\Tenant\WalletAutoLoginToken;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -85,22 +86,29 @@ final class GoogleLoyaltyPass
     public static function classBranding(): array
     {
         $origin = self::tenantArtworkOrigin();
-        $logoPath = (string) SystemConfig::get('print_logo_path', '');
-        $landingLogoPath = (string) SystemConfig::get('landing_logo', '');
+        $logoPath = GoogleWalletDesign::logoPath() ?? '';
+        $heroPath = GoogleWalletDesign::heroImagePath() ?? '';
 
         $programLogoUri = match (true) {
-            $origin !== null && str_starts_with($landingLogoPath, 'landing-branding/') => $origin.route('stancl.tenancy.asset', ['path' => $landingLogoPath], absolute: false),
+            $origin !== null && self::isPublicAssetPath($logoPath) => $origin.route('stancl.tenancy.asset', ['path' => $logoPath], absolute: false),
             $origin !== null => $origin.'/images/favicon.svg',
             default => null,
         };
 
         return [
             'programLogo' => $programLogoUri !== null ? ['sourceUri' => ['uri' => $programLogoUri]] : null,
-            'heroImage' => $origin !== null && str_starts_with($logoPath, 'system-config/')
-                ? ['sourceUri' => ['uri' => $origin.route('stancl.tenancy.asset', ['path' => $logoPath], absolute: false)]]
+            'heroImage' => $origin !== null && self::isPublicAssetPath($heroPath)
+                ? ['sourceUri' => ['uri' => $origin.route('stancl.tenancy.asset', ['path' => $heroPath], absolute: false)]]
                 : null,
-            'homepageUri' => $origin !== null ? ['uri' => $origin, 'description' => 'موقعنا'] : null,
+            'homepageUri' => $origin !== null ? ['uri' => $origin, 'description' => GoogleWalletDesign::programTitle()] : null,
         ];
+    }
+
+    private static function isPublicAssetPath(string $path): bool
+    {
+        return str_starts_with($path, 'wallet-branding/')
+            || str_starts_with($path, 'landing-branding/')
+            || str_starts_with($path, 'system-config/');
     }
 
     /** @return list<array{latitude: float, longitude: float}> */
@@ -233,41 +241,71 @@ final class GoogleLoyaltyPass
         $identity = hash_hmac('sha256', 'google-wallet:'.tenant()->getTenantKey().':'.$customerId, (string) config('app.key'));
         $resolvedOrigin = $origin ?? self::tenantArtworkOrigin();
 
+        $textModules = [];
+        if (GoogleWalletDesign::showBalance()) {
+            $textModules[] = ['id' => 'balance', 'header' => $summary['wallet_balance_label'], 'body' => $summary['wallet_balance_value']];
+        }
+        if (GoogleWalletDesign::showTier()) {
+            $textModules[] = ['id' => 'tier', 'header' => 'الفئة', 'body' => $summary['tier']];
+        }
+        if (GoogleWalletDesign::showVisits()) {
+            $textModules[] = ['id' => 'salon_visits', 'header' => 'الزيارات', 'body' => (string) $summary['salon_visits']];
+        }
+        if (GoogleWalletDesign::showUpcoming()) {
+            $textModules[] = ['id' => 'upcoming_appointments', 'header' => 'المواعيد القادمة', 'body' => (string) $summary['upcoming_appointments']];
+        }
+
         $object = [
             'id' => $issuer.'.'.$identity,
             'classId' => self::hasTenantClass() ? $this->tenantClassId() : $issuer.'.'.$class,
             'state' => 'ACTIVE',
             'barcode' => ['type' => 'QR_CODE', 'value' => 'loyalty:google:'.$identity],
             'accountName' => $summary['name'],
-            'loyaltyPoints' => ['label' => 'نقاط الولاء', 'balance' => ['string' => $summary['points']]],
-            'textModulesData' => [
-                ['id' => 'balance', 'header' => $summary['wallet_balance_label'], 'body' => $summary['wallet_balance_value']],
-                ['id' => 'tier', 'header' => 'الفئة', 'body' => $summary['tier']],
-                ['id' => 'salon_visits', 'header' => 'زيارات الصالون', 'body' => (string) $summary['salon_visits']],
-                ['id' => 'upcoming_appointments', 'header' => 'المواعيد القادمة', 'body' => (string) $summary['upcoming_appointments']],
-            ],
+            'textModulesData' => $textModules,
         ];
 
+        if (GoogleWalletDesign::showPoints()) {
+            $object['loyaltyPoints'] = ['label' => 'نقاط الولاء', 'balance' => ['string' => $summary['points']]];
+        }
+
         if ($resolvedOrigin !== null) {
-            $object['linksModuleData'] = [
-                'uris' => [
-                    [
-                        'id' => 'quick_booking',
-                        'uri' => $resolvedOrigin.route('tenant.wallet.book', ['token' => $walletToken], absolute: false),
-                        'description' => 'احجز موعدك الآن',
-                    ],
-                    [
-                        'id' => 'wallet_hub',
-                        'uri' => $resolvedOrigin.route('tenant.wallet.hub', ['token' => $walletToken], absolute: false),
-                        'description' => 'بطاقتي وتعديل بياناتي',
-                    ],
-                    [
-                        'id' => 'menu',
-                        'uri' => $resolvedOrigin.route('tenant.menu', absolute: false),
-                        'description' => 'المنتجات والخدمات',
-                    ],
-                ],
+            $uris = [];
+            if (GoogleWalletDesign::showAutoLoginLink()) {
+                $uris[] = [
+                    'id' => 'auto_login',
+                    'uri' => $resolvedOrigin.route('tenant.wallet.auto-login', ['payload' => WalletAutoLoginToken::make($customer)], absolute: false),
+                    'description' => 'الدخول المباشر لحسابي على الموقع',
+                ];
+            }
+            if (GoogleWalletDesign::showQuickBookLink()) {
+                $uris[] = [
+                    'id' => 'quick_booking',
+                    'uri' => $resolvedOrigin.route('tenant.wallet.book', ['token' => $walletToken], absolute: false),
+                    'description' => 'احجز موعدك الآن',
+                ];
+            }
+            $uris[] = [
+                'id' => 'wallet_hub',
+                'uri' => $resolvedOrigin.route('tenant.wallet.hub', ['token' => $walletToken], absolute: false),
+                'description' => 'بطاقتي وتعديل بياناتي',
             ];
+            if (GoogleWalletDesign::showMenuLink()) {
+                $uris[] = [
+                    'id' => 'menu',
+                    'uri' => $resolvedOrigin.route('tenant.menu', absolute: false),
+                    'description' => 'المنتجات والخدمات',
+                ];
+            }
+            $customLinkUrl = GoogleWalletDesign::customLinkUrl();
+            if ($customLinkUrl !== null) {
+                $uris[] = [
+                    'id' => 'custom_link',
+                    'uri' => $customLinkUrl,
+                    'description' => GoogleWalletDesign::customLinkLabel(),
+                ];
+            }
+
+            $object['linksModuleData'] = ['uris' => $uris];
         }
 
         $target = GoogleWalletDesign::visitTarget();
@@ -281,10 +319,10 @@ final class GoogleLoyaltyPass
         $object['textModulesData'][] = ['id' => 'visit_progress', 'header' => 'الزيارات المتبقية للمكافأة', 'body' => (string) ($target - $completed)];
         if (function_exists('imagecreatetruecolor')) {
             if ($resolvedOrigin !== null && str_starts_with($resolvedOrigin, 'https://')) {
+                $artworkParams = GoogleWalletDesign::resolveConfig()['artwork_params'];
                 $object['heroImage'] = [
                     'sourceUri' => ['uri' => $resolvedOrigin.route('tenant.customer.wallet.artwork', [
-                        'theme' => GoogleWalletDesign::theme(),
-                        'style' => GoogleWalletDesign::stampStyle(),
+                        ...$artworkParams,
                         ...GoogleWalletDesign::stamps($target, $completed),
                     ], absolute: false)],
                     'contentDescription' => ['defaultValue' => ['language' => 'ar', 'value' => 'الزيارات للمكافأة: '.$progress]],

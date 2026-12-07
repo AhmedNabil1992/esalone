@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Customer\Pages\Auth\CustomLogin;
 use App\Filament\Customer\Pages\Auth\CustomRegister;
 use App\Http\Middleware\SetTenantTimezone;
 use App\Models\Tenant\SystemConfig as Setting;
@@ -46,7 +47,7 @@ class CustomerPanelProvider extends PanelProvider
         return $panel
             ->id('customer')
             ->path('customer')
-            ->login()
+            ->login(CustomLogin::class)
             ->brandName(fn (): string => $this->resolveTenantBrandName())
             ->favicon(asset('apple-touch-icon.png'))
             ->brandLogo(fn (): HtmlString => new HtmlString('

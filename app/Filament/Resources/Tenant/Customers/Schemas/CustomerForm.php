@@ -14,7 +14,7 @@ class CustomerForm
     {
         return $schema->schema([
             TextInput::make('name')
-                ->label('اسم العميل')
+                ->label('اسم المستخدم / العميل')
                 ->required()
                 ->maxLength(60),
 
@@ -23,11 +23,21 @@ class CustomerForm
                 ->tel()
                 ->maxLength(20),
 
+            TextInput::make('password')
+                ->label('رمز الدخول السريع (PIN)')
+                ->password()
+                ->revealable()
+                ->nullable()
+                ->rule('regex:/^\d{4,6}$/')
+                ->dehydrated(fn (?string $state): bool => filled($state))
+                ->extraInputAttributes(['inputmode' => 'numeric', 'maxlength' => 6, 'dir' => 'ltr'])
+                ->helperText('4 إلى 6 أرقام لتسجيل دخول العميل برقم الهاتف — اتركه فارغاً للإبقاء على الرمز الحالي.'),
+
             TextInput::make('email')
                 ->label('البريد الإلكتروني (اختياري)')
                 ->email()
                 ->maxLength(100)
-                ->helperText('اختياري — يُستخدم فقط إذا أرادت العميلة تسجيل الدخول لبوابة الموقع، بينما بطاقة الولاء تعمل بالاسم والهاتف فقط.'),
+                ->helperText('اختياري بالكامل — تسجيل دخول العميل وبوابة الولاء يعملان برقم الهاتف ورمز PIN.'),
 
             Textarea::make('address')
                 ->label('العنوان')

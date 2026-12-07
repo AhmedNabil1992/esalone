@@ -1,3 +1,8 @@
+@php
+    $design = $design ?? \App\Services\Tenant\GoogleWalletDesign::resolveConfig();
+    $currency = $currencySymbol ?? \App\Support\Tenant\TenantLocale::currencySymbol();
+    $salonPackages = $salonPackages ?? collect();
+@endphp
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -8,56 +13,68 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
-        :root{--accent:#97547b;--accent-dark:#783d60;--bg:#faf0f5;--surface:#fffcfd;--ink:#382a33;--muted:#6f5d68;--line:#eadce4;--danger:#b91c1c;--ok:#065f46}
+        :root{
+            --bg: {{ $design['page_bg'] }};
+            --surface: {{ $design['surface'] }};
+            --surface-alt: {{ $design['surface_alt'] }};
+            --ink: {{ $design['ink'] }};
+            --muted: {{ $design['muted'] }};
+            --line: {{ $design['line'] }};
+            --accent: {{ $design['page_accent'] }};
+            --card-bg: {{ $design['card_bg'] }};
+            --card-accent: {{ $design['card_accent'] }};
+            --danger: #dc2626;
+            --ok: #059669;
+        }
         *{box-sizing:border-box}
         body{margin:0;background:var(--bg);color:var(--ink);font-family:"Alexandria",system-ui,sans-serif;line-height:1.7}
         a{color:inherit;text-decoration:none}
         a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
-        .wrap{width:min(740px,calc(100% - 32px));margin:0 auto;padding:24px 0 56px}
+        .wrap{width:min(760px,calc(100% - 28px));margin:0 auto;padding:22px 0 56px}
         .topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px}
         .back{display:inline-flex;align-items:center;min-height:44px;font-weight:700;color:var(--accent)}
-        .card{background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:clamp(20px,5vw,32px);box-shadow:0 20px 50px rgba(56,42,51,.08)}
-        .customer-chip{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:#f7e9f1;color:var(--accent);font-size:.8rem;font-weight:700;margin-bottom:12px}
-        h1{margin:0 0 6px;font-size:1.5rem}
+        .card{background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:clamp(20px,5vw,32px);box-shadow:0 20px 50px rgba(0,0,0,.08)}
+        .customer-chip{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:var(--surface-alt);border:1px solid var(--line);color:var(--accent);font-size:.8rem;font-weight:700;margin-bottom:12px}
+        h1{margin:0 0 6px;font-size:1.48rem}
         .lead{margin:0 0 22px;color:var(--muted);font-size:.88rem}
         .field{margin-bottom:16px}
         label,legend{display:block;font-size:.84rem;font-weight:700;margin-bottom:6px}
         fieldset{border:0;margin:0;padding:0;min-width:0}
-        input,select,textarea{width:100%;min-height:48px;padding:10px 13px;border:1px solid var(--line);border-radius:12px;font:600 .9rem/1.4 "Alexandria",sans-serif;color:var(--ink);background:#fff}
+        input,select,textarea{width:100%;min-height:48px;padding:10px 13px;border:1px solid var(--line);border-radius:12px;font:600 .9rem/1.4 "Alexandria",sans-serif;color:var(--ink);background:var(--surface-alt)}
         textarea{min-height:92px;resize:vertical}
         .promo-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-        .promo-card{display:grid;gap:3px;text-align:right;padding:12px 14px;border:1px solid #dfbdd0;border-radius:12px;background:#fdf6fa;cursor:pointer;font:inherit;color:var(--ink)}
-        .promo-card:hover{border-color:var(--accent);background:#f9ebf3}
+        .promo-card{display:grid;gap:3px;text-align:right;padding:12px 14px;border:1px solid var(--line);border-radius:13px;background:var(--surface-alt);cursor:pointer;font:inherit;color:var(--ink)}
+        .promo-card:hover{border-color:var(--accent)}
         .promo-card[hidden]{display:none}
         .promo-card strong{font-size:.84rem;color:var(--accent)}
         .promo-card small{font-size:.75rem;color:var(--muted)}
         .service-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-        .service-option{display:flex;align-items:flex-start;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#fff;cursor:pointer}
+        .service-option{display:flex;align-items:flex-start;gap:10px;padding:12px;border:1px solid var(--line);border-radius:13px;background:var(--surface-alt);cursor:pointer}
         .service-option[hidden]{display:none}
         .service-option input{width:18px;min-height:18px;margin:4px 0 0;accent-color:var(--accent)}
         .service-details{display:grid;gap:2px}
         .service-details small{color:var(--muted);font-size:.76rem}
-        .summary-box{margin-bottom:16px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:#faf4f8;display:grid;gap:6px;font-size:.85rem}
+        .summary-box{margin-bottom:16px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--surface-alt);display:grid;gap:6px;font-size:.85rem}
         .summary-row{display:flex;justify-content:space-between;align-items:center}
         .summary-discount{color:var(--ok);font-weight:700}
         .summary-total{padding-top:6px;border-top:1px solid var(--line);font-size:.96rem;font-weight:800}
         .error-text{margin:5px 0 0;color:var(--danger);font-size:.8rem;font-weight:600}
         .btn{width:100%;min-height:50px;border:0;border-radius:13px;background:var(--accent);color:#fff;font:700 .94rem/1 "Alexandria",sans-serif;cursor:pointer}
-        .btn:hover{background:var(--accent-dark)}
+        .btn:hover{opacity:.92}
         @media(max-width:560px){.service-options,.promo-strip{grid-template-columns:1fr}}
     </style>
 </head>
 <body>
     <main class="wrap">
         <div class="topbar">
-            <strong>{{ $shopName }}</strong>
+            <strong>{{ $design['program_title'] }}</strong>
             <a class="back" href="{{ route('tenant.wallet.hub', ['token' => $token]) }}">العودة لبطاقة الولاء</a>
         </div>
 
         <section class="card" aria-labelledby="quick-book-title">
             <span class="customer-chip">الحجز باسم: {{ $customer->name }} ({{ $customer->phone }})</span>
-            <h1 id="quick-book-title">احجزي موعدك السريع</h1>
-            <p class="lead">سيتم ربط الموعد مباشرة ببطاقة الولاء الخاصة بك (توقيت الصالون: {{ $timeZone }}).</p>
+            <h1 id="quick-book-title">احجز موعدك السريع</h1>
+            <p class="lead">سيتم ربط الموعد مباشرة ببطاقة الولاء الخاصة بك (التوقيت المحلي: {{ $timeZone }}).</p>
 
             @if ($branches->isEmpty() || $services->isEmpty() || $staffMembers->isEmpty())
                 <p class="lead">الحجز الإلكتروني غير متاح حاليًا لعدم توفر فروع أو خدمات مفعّلة.</p>
@@ -90,10 +107,24 @@
                         @error('branch_id')<p class="error-text" role="alert">{{ $message }}</p>@enderror
                     </div>
 
-                    @if($offers->isNotEmpty())
+                    @if($offers->isNotEmpty() || $salonPackages->isNotEmpty())
                         <div class="field" id="promo-strip-wrapper">
-                            <label>الباكدجات والعروض المتاحة (اضغطي لاختيار خدماتها تلقائياً)</label>
+                            <label>الباكدجات والعروض المتاحة (اضغط لاختيار خدماتها تلقائياً)</label>
                             <div class="promo-strip">
+                                @foreach($salonPackages as $package)
+                                    @php
+                                        $pkgServiceIds = $package->packageServices->pluck('salon_service_id')->map(fn ($id): int => (int) $id)->unique()->values()->all();
+                                    @endphp
+                                    <button
+                                        type="button"
+                                        class="promo-card"
+                                        data-branch="{{ $package->branch_id }}"
+                                        data-service-ids='@json($pkgServiceIds)'
+                                    >
+                                        <strong>{{ $package->name }} · باكدج متكامل</strong>
+                                        <small>سعر الباكدج: {{ number_format((float) $package->price, 0) }} {{ $currency }}</small>
+                                    </button>
+                                @endforeach
                                 @foreach($offers as $offer)
                                     @php
                                         $pickIds = array_values(array_unique(array_filter([
@@ -110,11 +141,11 @@
                                         <strong>{{ $offer->name }} · {{ $offer->offerTypeLabel() }}</strong>
                                         <small>
                                             @if($offer->offer_type === 'bundle_price')
-                                                باكدج بسعر {{ number_format((float) $offer->price, 0) }} {{ $offer->discount_type === 'percentage' ? '% خصم' : 'ج.م' }}
+                                                باكدج بسعر {{ number_format((float) $offer->price, 0) }} {{ $offer->discount_type === 'percentage' ? '% خصم' : $currency }}
                                             @elseif($offer->offer_type === 'service_combo')
                                                 خصم عند اختيار {{ max(2, (int) ($offer->min_services_count ?? 2)) }} خدمات
                                             @else
-                                                {{ number_format((float) $offer->price, 0) }} {{ $offer->discount_type === 'percentage' ? '% خصم' : ($offer->discount_type === 'fixed_amount' ? 'ج.م خصم' : 'ج.م') }}
+                                                {{ number_format((float) $offer->price, 0) }} {{ $offer->discount_type === 'percentage' ? '% خصم' : ($offer->discount_type === 'fixed_amount' ? $currency.' خصم' : $currency) }}
                                             @endif
                                         </small>
                                     </button>
@@ -131,7 +162,7 @@
                                     <input type="checkbox" name="service_ids[]" value="{{ $service->id }}" data-price="{{ (float) $service->price }}" @checked(in_array((string) $service->id, $selectedServiceIds, true))>
                                     <span class="service-details">
                                         <strong>{{ $service->name }}</strong>
-                                        <small>{{ $service->duration_minutes }} دقيقة · {{ number_format((float) $service->price, 2) }} ج.م</small>
+                                        <small>{{ $service->duration_minutes }} دقيقة · {{ number_format((float) $service->price, 2) }} {{ $currency }}</small>
                                     </span>
                                 </label>
                             @endforeach
@@ -141,13 +172,13 @@
                     </fieldset>
 
                     <div class="summary-box" id="booking-price-summary" aria-live="polite">
-                        <div class="summary-row"><span>إجمالي الخدمات:</span><strong id="summary-subtotal">0.00 ج.م</strong></div>
-                        <div class="summary-row summary-discount" id="summary-discount-row" hidden><span>خصم العرض / الباكدج المتوقع:</span><strong id="summary-discount">0.00 ج.م</strong></div>
-                        <div class="summary-row summary-total"><span>الإجمالي التقديري:</span><strong id="summary-net">0.00 ج.م</strong></div>
+                        <div class="summary-row"><span>إجمالي الخدمات:</span><strong id="summary-subtotal">0.00 {{ $currency }}</strong></div>
+                        <div class="summary-row summary-discount" id="summary-discount-row" hidden><span>خصم العرض / الباكدج المتوقع:</span><strong id="summary-discount">0.00 {{ $currency }}</strong></div>
+                        <div class="summary-row summary-total"><span>الإجمالي التقديري:</span><strong id="summary-net">0.00 {{ $currency }}</strong></div>
                     </div>
 
                     <div class="field">
-                        <label for="staff_member_id">المتخصصة المفضلة</label>
+                        <label for="staff_member_id">الموظف / الأخصائي المفضل</label>
                         <select id="staff_member_id" name="staff_member_id" required>
                             <option value="">اختر...</option>
                             @foreach ($staffMembers as $staffMember)
@@ -180,6 +211,7 @@
         const bookingBranch = document.getElementById('branch_id');
         const bookingStaff = document.getElementById('staff_member_id');
         const salonOffers = @json($offersPayload ?? []);
+        const currencySymbol = @json($currency);
 
         const calcOfferDiscount = (type, value, base) => {
             if (base <= 0) return 0;
@@ -260,10 +292,10 @@
 
             discount = Math.min(subtotal, Math.round(discount * 100) / 100);
             const net = Math.max(0, subtotal - discount);
-            document.getElementById('summary-subtotal').textContent = subtotal.toFixed(2) + ' ج.م';
-            document.getElementById('summary-discount').textContent = '-' + discount.toFixed(2) + ' ج.م';
+            document.getElementById('summary-subtotal').textContent = subtotal.toFixed(2) + ' ' + currencySymbol;
+            document.getElementById('summary-discount').textContent = '-' + discount.toFixed(2) + ' ' + currencySymbol;
             document.getElementById('summary-discount-row').hidden = discount <= 0;
-            document.getElementById('summary-net').textContent = net.toFixed(2) + ' ج.م';
+            document.getElementById('summary-net').textContent = net.toFixed(2) + ' ' + currencySymbol;
         };
 
         if (bookingBranch && bookingStaff) {

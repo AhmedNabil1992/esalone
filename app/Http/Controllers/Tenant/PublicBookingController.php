@@ -9,6 +9,7 @@ use App\Models\Tenant\Appointment;
 use App\Models\Tenant\Branch;
 use App\Models\Tenant\Customer;
 use App\Models\Tenant\Offer;
+use App\Models\Tenant\SalonPackage;
 use App\Models\Tenant\SalonService;
 use App\Models\Tenant\StaffMember;
 use App\Models\Tenant\SystemConfig;
@@ -61,12 +62,27 @@ class PublicBookingController extends Controller
 
         $requestedOffer = $offers->firstWhere('id', $request->integer('offer_id'));
         $requestedService = $services->firstWhere('id', $request->integer('service_id'));
-        $requestedBranchId = $request->integer('branch_id') ?: $requestedOffer?->branch_id ?: $requestedService?->branch_id;
+        $requestedPackage = $request->integer('package_id') > 0 && SalonPackage::tableExists()
+            ? SalonPackage::query()
+                ->withoutGlobalScope(BranchScope::class)
+                ->whereIn('branch_id', $branchIds)
+                ->where('is_active', true)
+                ->with('packageServices')
+                ->find($request->integer('package_id'))
+            : null;
+        $requestedBranchId = $request->integer('branch_id') ?: $requestedOffer?->branch_id ?: $requestedPackage?->branch_id ?: $requestedService?->branch_id;
         $selectedBranch = $branches->firstWhere('id', $requestedBranchId) ?? $branches->first();
         $selectedBranchId = $selectedBranch?->id;
 
         $preselectedServiceIds = [];
-        if ($requestedOffer && (int) $requestedOffer->branch_id === (int) $selectedBranchId) {
+        if ($requestedPackage && (int) $requestedPackage->branch_id === (int) $selectedBranchId) {
+            $preselectedServiceIds = $requestedPackage->packageServices
+                ->pluck('salon_service_id')
+                ->map(fn ($id): int => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+        } elseif ($requestedOffer && (int) $requestedOffer->branch_id === (int) $selectedBranchId) {
             $preselectedServiceIds = array_values(array_unique(array_filter([
                 ...array_map('intval', $requestedOffer->salon_service_ids ?? []),
                 $requestedOffer->reward_salon_service_id ? (int) $requestedOffer->reward_salon_service_id : 0,

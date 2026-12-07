@@ -9,11 +9,13 @@ use App\Http\Controllers\Controller;
 use App\Models\Tenant\Branch;
 use App\Models\Tenant\Customer;
 use App\Models\Tenant\Offer;
+use App\Models\Tenant\SalonPackage;
 use App\Models\Tenant\SalonService;
 use App\Models\Tenant\StaffMember;
-use App\Models\Tenant\SystemConfig;
 use App\Scopes\BranchScope;
+use App\Services\Tenant\GoogleWalletDesign;
 use App\Support\Tenant\TenantClock;
+use App\Support\Tenant\TenantLocale;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -24,7 +26,9 @@ final class WalletQuickBookingController extends Controller
     public function create(Request $request, string $token, TenantClock $clock): Response
     {
         $customer = $this->resolveCustomer($token);
-        $shopName = trim((string) SystemConfig::get('sys_shop_name', 'ESalone')) ?: 'ESalone';
+        $design = GoogleWalletDesign::resolveConfig();
+        $shopName = $design['program_title'];
+        $currencySymbol = TenantLocale::currencySymbol();
         $timeZone = $clock->timezone();
 
         $branches = Branch::query()
@@ -66,12 +70,30 @@ final class WalletQuickBookingController extends Controller
                 ->values();
         }
 
+        $salonPackages = SalonPackage::tableExists() && $branchIds !== []
+            ? SalonPackage::query()
+                ->withoutGlobalScope(BranchScope::class)
+                ->whereIn('branch_id', $branchIds)
+                ->where('is_active', true)
+                ->with('packageServices.salonService')
+                ->orderBy('name')
+                ->get()
+            : collect();
+
         $requestedOffer = $offers->firstWhere('id', $request->integer('offer_id'));
-        $selectedBranchId = ($branches->firstWhere('id', $request->integer('branch_id') ?: $requestedOffer?->branch_id)
+        $requestedPackage = $salonPackages->firstWhere('id', $request->integer('package_id'));
+        $selectedBranchId = ($branches->firstWhere('id', $request->integer('branch_id') ?: $requestedOffer?->branch_id ?: $requestedPackage?->branch_id)
             ?? $branches->first())?->id;
 
         $preselectedServiceIds = [];
-        if ($requestedOffer && (int) $requestedOffer->branch_id === (int) $selectedBranchId) {
+        if ($requestedPackage && (int) $requestedPackage->branch_id === (int) $selectedBranchId) {
+            $preselectedServiceIds = $requestedPackage->packageServices
+                ->pluck('salon_service_id')
+                ->map(fn ($id): int => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+        } elseif ($requestedOffer && (int) $requestedOffer->branch_id === (int) $selectedBranchId) {
             $preselectedServiceIds = array_values(array_unique(array_filter([
                 ...array_map('intval', $requestedOffer->salon_service_ids ?? []),
                 $requestedOffer->reward_salon_service_id ? (int) $requestedOffer->reward_salon_service_id : 0,
@@ -82,12 +104,15 @@ final class WalletQuickBookingController extends Controller
             ->view('tenant.wallet.book', compact(
                 'token',
                 'customer',
+                'design',
                 'shopName',
+                'currencySymbol',
                 'timeZone',
                 'branches',
                 'services',
                 'staffMembers',
                 'offers',
+                'salonPackages',
                 'selectedBranchId',
                 'preselectedServiceIds',
             ))

@@ -4,7 +4,8 @@ namespace App\Filament\Resources\Tenant\Appointments\Tables;
 
 use App\Actions\Tenant\CheckoutAppointmentAction;
 use App\Models\Tenant\Appointment;
-use App\Models\Tenant\SystemConfig;
+use App\Support\Tenant\TenantClock;
+use App\Support\Tenant\TenantLocale;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -24,7 +25,7 @@ class AppointmentsTable
                 TextColumn::make('start_at')
                     ->label('موعد الحضور')
                     ->dateTime('Y-m-d h:i A')
-                    ->timezone(SystemConfig::get('sys_system_time_zone', 'Africa/Cairo'))
+                    ->timezone(fn (): string => app(TenantClock::class)->timezone())
                     ->sortable(),
                 TextColumn::make('customer.name')
                     ->label('العميل')
@@ -41,8 +42,15 @@ class AppointmentsTable
                     ->toggleable(),
                 TextColumn::make('staffMember.name')
                     ->label('الموظف')
+                    ->placeholder('غير محدد')
                     ->searchable()
                     ->sortable(),
+                TextColumn::make('salonStation.name')
+                    ->label('الكرسي / الغرفة')
+                    ->placeholder('—')
+                    ->badge()
+                    ->color('gray')
+                    ->toggleable(),
                 TextColumn::make('items.service_name')
                     ->label('الخدمات')
                     ->badge()
@@ -53,7 +61,7 @@ class AppointmentsTable
                     ->sortable(),
                 TextColumn::make('total_price')
                     ->label('الإجمالي')
-                    ->money('EGP')
+                    ->money(fn (): string => TenantLocale::currencyCode())
                     ->sortable(),
                 TextColumn::make('status')
                     ->label('الحالة')

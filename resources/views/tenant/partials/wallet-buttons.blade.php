@@ -6,7 +6,7 @@
     $walletToken = null;
 
     if (tenancy()->initialized && $walletCustomer instanceof \App\Models\Tenant\Customer && $walletCustomer->is_active) {
-        $walletToken = $walletCustomer->wallet_token;
+        $walletToken = $walletCustomer->ensureWalletToken();
         if (filled(config('services.apple_wallet.pass_type_id'))) {
             $walletLinks['apple'] = ['name' => 'Apple Wallet', 'route' => 'tenant.customer.wallet.apple'];
         }
@@ -24,8 +24,8 @@
     }
 @endphp
 
-@if ($walletLinks !== [])
-    <nav @class(['fi-ac fi-align-start' => $inCustomerPanel, 'hero-actions' => ! $inCustomerPanel]) aria-label="بطاقة الولاء">
+@if ($walletLinks !== [] || ($inCustomerPanel && $walletToken))
+    <nav @class(['fi-ac fi-align-start flex flex-wrap gap-2' => $inCustomerPanel, 'hero-actions' => ! $inCustomerPanel]) aria-label="بطاقة الولاء">
         @foreach ($walletLinks as $provider => $wallet)
             @php
                 $label = $alertPreferences->has($provider)
@@ -60,7 +60,7 @@
 
         @if ($walletToken)
             @if ($inCustomerPanel)
-                <x-filament::button tag="a" :href="route('tenant.wallet.hub', ['token' => $walletToken], false)" color="gray" icon="heroicon-o-identification">بطاقة الولاء والحجز السريع</x-filament::button>
+                <x-filament::button tag="a" :href="route('tenant.wallet.hub', ['token' => $walletToken], false)" color="primary" outlined icon="heroicon-o-identification">إضافة للـ Wallet والحجز السريع</x-filament::button>
             @else
                 <a href="{{ route('tenant.wallet.hub', ['token' => $walletToken], false) }}" class="btn btn-outline">بطاقة الولاء والحجز السريع</a>
             @endif

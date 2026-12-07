@@ -909,6 +909,8 @@ class SalonAppointmentTest extends TestCase
             '2026_10_14_093958_add_public_booking_details_to_appointments_table.php',
             '2026_10_14_101450_create_staff_commissions_table_and_add_weekly_schedule_to_staff_members.php',
             '2026_10_14_103436_add_reminder_sent_at_to_appointments_table.php',
+            '2026_12_07_100000_create_salon_stations_and_enhance_appointments_table.php',
+            '2026_12_07_100100_create_salon_packages_and_retail_items_tables.php',
         ] as $migration) {
             (require database_path("migrations/tenant/{$migration}"))->up();
         }

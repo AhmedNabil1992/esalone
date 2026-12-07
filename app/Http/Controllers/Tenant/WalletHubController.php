@@ -14,7 +14,9 @@ use App\Scopes\BranchScope;
 use App\Services\Tenant\GoogleLoyaltyPass;
 use App\Services\Tenant\GoogleWalletDesign;
 use App\Services\Tenant\LoyaltySummary;
+use App\Support\QrSvg;
 use App\Support\Tenant\TenantClock;
+use App\Support\Tenant\TenantLocale;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -28,12 +30,18 @@ final class WalletHubController extends Controller
     {
         $customer = $this->resolveCustomer($token);
         $summary = $loyalty->forCustomer((int) $customer->id);
-        $shopName = trim((string) SystemConfig::get('sys_shop_name', 'ESalone')) ?: 'ESalone';
-        $theme = GoogleWalletDesign::theme();
-        $cardColor = GoogleWalletDesign::background($theme);
-        $visitTarget = GoogleWalletDesign::visitTarget();
+        $design = GoogleWalletDesign::resolveConfig();
+        $shopName = $design['program_title'];
+        $theme = $design['theme'];
+        $cardColor = $design['card_bg'];
+        $visitTarget = $design['visit_target'];
         $pointsRate = max(1.0, (float) SystemConfig::get('sys_customer_points_redeem_ratio', 10));
         $timeZone = $clock->timezone();
+        $currencySymbol = TenantLocale::currencySymbol();
+        $autoLoginUrl = $customer->walletAutoLoginUrl();
+        $qrSvg = $design['show_qr']
+            ? QrSvg::make('loyalty:web:'.$customer->id.':'.substr($token, 0, 16), 132)
+            : null;
 
         $appleEnabled = filled(config('services.apple_wallet.pass_type_id'));
         $googleEnabled = GoogleLoyaltyPass::canIssue((int) $customer->id);
@@ -66,11 +74,15 @@ final class WalletHubController extends Controller
                 'token',
                 'customer',
                 'summary',
+                'design',
+                'qrSvg',
                 'shopName',
                 'cardColor',
                 'visitTarget',
                 'pointsRate',
                 'timeZone',
+                'currencySymbol',
+                'autoLoginUrl',
                 'walletProviders',
                 'alertPreferences',
                 'upcomingAppointments',
@@ -90,20 +102,28 @@ final class WalletHubController extends Controller
                 'max:100',
                 Rule::unique('tenant.customers', 'email')->ignore($customer->id),
             ],
+            'pin' => ['nullable', 'regex:/^\d{4,6}$/'],
         ], [
             'name.required' => 'يرجى إدخال الاسم.',
             'email.email' => 'يرجى إدخال بريد إلكتروني صحيح.',
             'email.unique' => 'هذا البريد الإلكتروني مستخدم لحساب آخر.',
+            'pin.regex' => 'رمز الدخول السريع (PIN) يجب أن يتكون من 4 إلى 6 أرقام.',
         ]);
 
         $email = isset($validated['email']) && trim((string) $validated['email']) !== ''
             ? trim((string) $validated['email'])
             : null;
 
-        $customer->update([
+        $updates = [
             'name' => trim($validated['name']),
             'email' => $email,
-        ]);
+        ];
+
+        if (filled($validated['pin'] ?? null)) {
+            $updates['password'] = (string) $validated['pin'];
+        }
+
+        $customer->update($updates);
 
         RefreshCustomerWallet::schedule((int) $customer->id);
 
@@ -150,9 +170,11 @@ final class WalletHubController extends Controller
                 ->withErrors($exception->errors());
         }
 
+        $currencySymbol = TenantLocale::currencySymbol();
+
         return redirect()
             ->route('tenant.wallet.hub', ['token' => $token])
-            ->with('wallet_success', "تم تحويل النقاط إلى رصيد بقيمة {$credit->amount} ج.م!");
+            ->with('wallet_success', "تم تحويل النقاط إلى رصيد بقيمة {$credit->amount} {$currencySymbol}!");
     }
 
     private function resolveCustomer(string $token): Customer

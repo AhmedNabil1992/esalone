@@ -6,10 +6,14 @@ use App\Models\Tenant\ExpenseHistory;
 use App\Models\Tenant\Invoice;
 use App\Models\Tenant\MarketHistory;
 use App\Models\Tenant\Purchase;
+use App\Models\Tenant\StaffCommission;
+use App\Models\Tenant\StaffCommissionPayout;
 use App\Support\Tenant\TenantClock;
+use App\Support\Tenant\TenantLocale;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class ProfitLossReport extends Page
 {
@@ -93,7 +97,29 @@ class ProfitLossReport extends Page
             ->when($untilUtc, fn ($q) => $q->where('purchased_at', '<=', $untilUtc))
             ->sum('total_amount');
 
-        $netProfit = $totalRevenue - $taxAmount - $expenses - $costOfSales;
+        $connection = tenancy()->initialized ? 'tenant' : config('database.default');
+        $staffCommissionsTotal = 0.0;
+        $paidCommissionsInPeriod = 0.0;
+
+        if (Schema::connection($connection)->hasTable('staff_commissions')) {
+            $commissionsQuery = StaffCommission::query()
+                ->whereHas('invoice', fn ($q) => $q
+                    ->where('status', 'posted')
+                    ->when($fromUtc, fn ($iq) => $iq->where('issued_at', '>=', $fromUtc))
+                    ->when($untilUtc, fn ($iq) => $iq->where('issued_at', '<=', $untilUtc))
+                );
+
+            $staffCommissionsTotal = (float) (clone $commissionsQuery)->sum('amount');
+
+            if (Schema::connection($connection)->hasTable('staff_commission_payouts')) {
+                $paidCommissionsInPeriod = (float) StaffCommissionPayout::query()
+                    ->whereIn('staff_commission_id', (clone $commissionsQuery)->select('id'))
+                    ->sum('amount');
+            }
+        }
+
+        $unpaidStaffCommissions = round(max(0.0, $staffCommissionsTotal - $paidCommissionsInPeriod), 2);
+        $netProfit = $totalRevenue - $taxAmount - $expenses - $costOfSales - $unpaidStaffCommissions;
 
         // Breakdown of expenses by type
         $expensesByType = ExpenseHistory::query()
@@ -134,7 +160,10 @@ class ProfitLossReport extends Page
             'expenses' => $expenses,
             'purchases' => $purchases,
             'cost_of_sales' => $costOfSales,
+            'staff_commissions_total' => $staffCommissionsTotal,
+            'unpaid_staff_commissions' => $unpaidStaffCommissions,
             'net_profit' => $netProfit,
+            'currency_symbol' => TenantLocale::currencySymbol(),
             'expenses_breakdown' => $expensesByType,
             'purchases_breakdown' => $purchasesBySupplier,
         ];

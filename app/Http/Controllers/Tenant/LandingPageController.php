@@ -7,10 +7,12 @@ use App\Http\Controllers\Controller;
 use App\Models\Tenant\Branch;
 use App\Models\Tenant\InventoryGroup;
 use App\Models\Tenant\Offer;
+use App\Models\Tenant\SalonPackage;
 use App\Models\Tenant\SalonService;
 use App\Models\Tenant\SystemConfig;
 use App\Scopes\BranchScope;
 use App\Support\Tenant\TenantClock;
+use App\Support\Tenant\TenantLocale;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Schema;
@@ -120,11 +122,26 @@ class LandingPageController extends Controller
             $pointsRate = 10;
         }
 
+        $currencySymbol = TenantLocale::currencySymbol();
+        $salonPackages = collect();
+        if (($visibility['offers'] ?? true) && $selectedBranchId > 0 && SalonPackage::tableExists()) {
+            $salonPackages = SalonPackage::query()
+                ->withoutGlobalScope(BranchScope::class)
+                ->where('branch_id', $selectedBranchId)
+                ->where('is_active', true)
+                ->with('packageServices.salonService')
+                ->orderBy('name')
+                ->limit(6)
+                ->get();
+        }
+
         return view('tenant.landing', compact(
             'branches',
             'selectedBranchId',
             'salonServices',
             'salonServicesById',
+            'salonPackages',
+            'currencySymbol',
             'offers',
             'shopName',
             'title',

@@ -177,11 +177,11 @@
                         <div><h2>أهلًا {{ $loggedCustomer->name }}</h2><p>رصيدك ونقاطك جاهزين للاستخدام في زيارتك القادمة.</p></div>
                     </div>
                     <div class="wallet">
-                        <div class="wallet-item"><small>رصيد المحفظة</small><strong>{{ number_format($loggedCustomer->balance, 2) }} ج.م</strong></div>
+                        <div class="wallet-item"><small>رصيد المحفظة</small><strong>{{ number_format($loggedCustomer->balance, 2) }} {{ $currencySymbol ?? 'ج.م' }}</strong></div>
                         <div class="wallet-item"><small>نقاط الولاء</small><strong>{{ number_format($loggedCustomer->points, 0) }} نقطة</strong></div>
                     </div>
                     <div class="redeem">
-                        <p>كل {{ $pointsRate }} نقاط تساوي جنيهًا واحدًا في محفظتك.</p>
+                        <p>كل {{ $pointsRate }} نقاط تساوي 1 {{ $currencySymbol ?? 'ج.م' }} في محفظتك.</p>
                         @if($loggedCustomer->points > 0)
                             <form method="POST" action="{{ route('tenant.customer.convert-points') }}">@csrf<input type="number" name="points" min="1" max="{{ $loggedCustomer->points }}" value="{{ $loggedCustomer->points }}" aria-label="النقاط المراد استبدالها"><button class="btn btn-primary" type="submit">حوّل إلى رصيد</button></form>
                         @endif
@@ -197,7 +197,7 @@
                     <div class="customer-welcome">
                         <div>
                             <h2 style="font-size:1.25rem">بطاقة الولاء والحجز السريع على هاتفك</h2>
-                            <p style="color:rgba(255,255,255,.9)">سجّلي بالاسم ورقم الهاتف فقط في ثوانٍ، أضيفي بطاقتك إلى Apple Wallet أو Google Wallet واحجزي مواعيدك بلمسة واحدة.</p>
+                            <p style="color:rgba(255,255,255,.9)">سجّل بالاسم ورقم الهاتف فقط في ثوانٍ، أضف بطاقتك إلى Apple Wallet أو Google Wallet واحجز مواعيدك وادخل لحسابك بلمسة واحدة.</p>
                         </div>
                     </div>
                     <a class="btn" style="background:#fff;color:var(--text)" href="{{ route('tenant.wallet.join', absolute: false) }}">احصل على بطاقة الولاء</a>
@@ -205,16 +205,54 @@
             </div>
         </section>
 
-        @if(($visibility['offers'] ?? true) && $offers->isNotEmpty())
+        @if(($visibility['offers'] ?? true) && ($offers->isNotEmpty() || ($salonPackages ?? collect())->isNotEmpty()))
             <section class="section offers" id="offers">
                 <div class="container">
                     <div class="section-head">
                         <div>
                             <h2>الباكدجات والعروض الحالية</h2>
-                            <p>اختاري الباكدج المتكامل أو العرض المناسب، وسيُطبّق الخصم تلقائياً عند الحجز وفي فاتورة الزيارة.</p>
+                            <p>اختر الباكدج المتكامل أو العرض المناسب، وسيُطبّق السعر والخصم تلقائياً عند الحجز وفي فاتورة الزيارة.</p>
                         </div>
                     </div>
                     <div class="offers-grid">
+                        @foreach(($salonPackages ?? collect()) as $package)
+                            @php
+                                $originalSum = $package->originalServicesTotal();
+                                $pkgPrice = (float) $package->price;
+                                $pkgSavings = max(0.0, round($originalSum - $pkgPrice, 2));
+                            @endphp
+                            <article class="offer">
+                                <span class="offer-type">باكدج متكامل</span>
+                                <h3>{{ $package->name }}</h3>
+                                <div class="offer-price">
+                                    {{ number_format($pkgPrice, 0) }} {{ $currencySymbol ?? 'ج.م' }}
+                                    @if($originalSum > $pkgPrice)
+                                        <small>{{ number_format($originalSum, 0) }} {{ $currencySymbol ?? 'ج.م' }}</small>
+                                    @endif
+                                </div>
+                                @if($pkgSavings > 0)
+                                    <span class="offer-badge">وفّر {{ number_format($pkgSavings, 0) }} {{ $currencySymbol ?? 'ج.م' }}</span>
+                                @endif
+                                @if($package->packageServices->isNotEmpty())
+                                    <div class="offer-tags">
+                                        @foreach($package->packageServices as $pkgLine)
+                                            @if($pkgLine->salonService)
+                                                <span class="offer-tag">{{ $pkgLine->salonService->name }}{{ $pkgLine->quantity > 1 ? ' × '.$pkgLine->quantity : '' }}</span>
+                                            @endif
+                                        @endforeach
+                                    </div>
+                                @endif
+                                <div class="offer-details">
+                                    @if($package->description)<span>{{ $package->description }}</span>@endif
+                                    <span>المدة التقريبية: {{ $package->duration_minutes }} دقيقة</span>
+                                </div>
+                                @if($branches->isNotEmpty())
+                                    <a class="btn btn-primary" href="{{ route('tenant.bookings.create', ['branch_id' => $selectedBranchId, 'package_id' => $package->id]) }}">
+                                        احجز الباكدج الآن
+                                    </a>
+                                @endif
+                            </article>
+                        @endforeach
                         @foreach($offers as $offer)
                             @php
                                 $includedServices = collect($offer->salon_service_ids ?? [])

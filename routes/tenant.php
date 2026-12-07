@@ -13,6 +13,7 @@ use App\Http\Controllers\Tenant\PrintShiftCloseController;
 use App\Http\Controllers\Tenant\PublicBookingController;
 use App\Http\Controllers\Tenant\PublicInvoiceController;
 use App\Http\Controllers\Tenant\QuickOpenShiftController;
+use App\Http\Controllers\Tenant\WalletAutoLoginController;
 use App\Http\Controllers\Tenant\WalletHubController;
 use App\Http\Controllers\Tenant\WalletOnboardingController;
 use App\Http\Controllers\Tenant\WalletQuickBookingController;
@@ -86,6 +87,11 @@ Route::middleware([
         Route::post('/wallet/join', [WalletOnboardingController::class, 'store'])
             ->name('tenant.wallet.join.store');
     });
+
+    Route::get('/wallet/access/{payload}', WalletAutoLoginController::class)
+        ->where('payload', '[A-Za-z0-9_-]{32,512}')
+        ->middleware('throttle:30,1')
+        ->name('tenant.wallet.auto-login');
 
     Route::prefix('/wallet/{token}')
         ->where(['token' => '[a-f0-9]{64}'])

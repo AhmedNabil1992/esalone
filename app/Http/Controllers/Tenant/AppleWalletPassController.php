@@ -12,6 +12,7 @@ use App\Services\Tenant\GoogleLoyaltyPass;
 use App\Services\Tenant\GoogleWalletDesign;
 use App\Services\Tenant\LoyaltySummary;
 use App\Support\Tenant\TenantClock;
+use App\Support\Tenant\WalletAutoLoginToken;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -71,8 +72,33 @@ final class AppleWalletPassController
         $summary = $loyalty->forCustomer($customerId);
         $customer = Customer::on('tenant')->where('is_active', true)->findOrFail($customerId);
         $walletToken = $customer->ensureWalletToken();
-        $organization = (string) (SystemConfig::get('sys_shop_name') ?: tenant()->name ?: config('app.name'));
+        $organization = GoogleWalletDesign::programTitle() ?: (string) (SystemConfig::get('sys_shop_name') ?: tenant()->name ?: config('app.name'));
         $origin = GoogleLoyaltyPass::tenantArtworkOrigin() ?? request()->getSchemeAndHttpHost();
+
+        $primaryFields = [];
+        if (GoogleWalletDesign::showBalance()) {
+            $primaryFields[] = ['key' => 'balance', 'label' => $summary['wallet_balance_label'], 'value' => $summary['wallet_balance_value']];
+        } elseif (GoogleWalletDesign::showPoints()) {
+            $primaryFields[] = ['key' => 'points', 'label' => 'نقاط الولاء', 'value' => $summary['points']];
+        } else {
+            $primaryFields[] = ['key' => 'member', 'label' => 'العضو', 'value' => $summary['name']];
+        }
+
+        $secondaryFields = [];
+        if (GoogleWalletDesign::showPoints() && GoogleWalletDesign::showBalance()) {
+            $secondaryFields[] = ['key' => 'points', 'label' => 'نقاط الولاء', 'value' => $summary['points']];
+        }
+        if (GoogleWalletDesign::showVisits()) {
+            $secondaryFields[] = ['key' => 'salon_visits', 'label' => 'الزيارات', 'value' => $summary['salon_visits']];
+        }
+        if (GoogleWalletDesign::showUpcoming()) {
+            $secondaryFields[] = ['key' => 'upcoming_appointments', 'label' => 'المواعيد القادمة', 'value' => $summary['upcoming_appointments']];
+        }
+
+        $auxiliaryFields = [];
+        if (GoogleWalletDesign::showTier()) {
+            $auxiliaryFields[] = ['key' => 'tier', 'label' => 'الفئة', 'value' => $summary['tier']];
+        }
 
         $pass = [
             'formatVersion' => 1,
@@ -83,7 +109,7 @@ final class AppleWalletPassController
             'webServiceURL' => route('tenant.customer.wallet.apple').'/service',
             'organizationName' => $organization,
             'logoText' => $organization,
-            'description' => 'بطاقة الولاء',
+            'description' => GoogleWalletDesign::cardSubtitle(),
             ...GoogleWalletDesign::appleColors(),
             'barcodes' => [[
                 'format' => 'PKBarcodeFormatQR',
@@ -91,13 +117,9 @@ final class AppleWalletPassController
                 'messageEncoding' => 'iso-8859-1',
             ]],
             'storeCard' => [
-                'primaryFields' => [['key' => 'balance', 'label' => $summary['wallet_balance_label'], 'value' => $summary['wallet_balance_value']]],
-                'auxiliaryFields' => [['key' => 'tier', 'label' => 'الفئة', 'value' => $summary['tier']]],
-                'secondaryFields' => [
-                    ['key' => 'points', 'label' => 'نقاط الولاء', 'value' => $summary['points']],
-                    ['key' => 'salon_visits', 'label' => 'زيارات الصالون', 'value' => $summary['salon_visits']],
-                    ['key' => 'upcoming_appointments', 'label' => 'المواعيد القادمة', 'value' => $summary['upcoming_appointments']],
-                ],
+                'primaryFields' => $primaryFields,
+                'auxiliaryFields' => $auxiliaryFields,
+                'secondaryFields' => $secondaryFields,
             ],
         ];
 
@@ -119,24 +141,54 @@ final class AppleWalletPassController
                 $message = null;
             }
         }
-        $pass['storeCard']['backFields'] = [
-            [
+        $backFields = [];
+        if (GoogleWalletDesign::showAutoLoginLink()) {
+            $backFields[] = [
+                'key' => 'auto_login',
+                'label' => 'الدخول المباشر لحسابي على الموقع',
+                'value' => $origin.route('tenant.wallet.auto-login', ['payload' => WalletAutoLoginToken::make($customer)], absolute: false),
+            ];
+        }
+        if (GoogleWalletDesign::showQuickBookLink()) {
+            $backFields[] = [
                 'key' => 'quick_booking',
                 'label' => 'احجز موعدك الآن',
                 'value' => $origin.route('tenant.wallet.book', ['token' => $walletToken], absolute: false),
-            ],
-            [
-                'key' => 'wallet_hub',
-                'label' => 'إدارة بطاقتي وبياناتي',
-                'value' => $origin.route('tenant.wallet.hub', ['token' => $walletToken], absolute: false),
-            ],
-            [
-                'key' => 'latest_offer',
-                'label' => 'أحدث عرض',
-                'value' => $message ? $message->title.' — '.$message->body : 'لا يوجد عرض جديد',
-                ...($message ? ['changeMessage' => '%@'] : []),
-            ],
+            ];
+        }
+        $backFields[] = [
+            'key' => 'wallet_hub',
+            'label' => 'إدارة بطاقتي وبياناتي',
+            'value' => $origin.route('tenant.wallet.hub', ['token' => $walletToken], absolute: false),
         ];
+        if (GoogleWalletDesign::customLinkUrl() !== null) {
+            $backFields[] = [
+                'key' => 'custom_link',
+                'label' => GoogleWalletDesign::customLinkLabel(),
+                'value' => GoogleWalletDesign::customLinkUrl(),
+            ];
+        }
+        if (GoogleWalletDesign::supportPhone() !== '') {
+            $backFields[] = [
+                'key' => 'support_phone',
+                'label' => 'للتواصل والدعم',
+                'value' => GoogleWalletDesign::supportPhone(),
+            ];
+        }
+        if (GoogleWalletDesign::cardTerms() !== '') {
+            $backFields[] = [
+                'key' => 'card_terms',
+                'label' => 'الشروط والملاحظات',
+                'value' => GoogleWalletDesign::cardTerms(),
+            ];
+        }
+        $backFields[] = [
+            'key' => 'latest_offer',
+            'label' => 'أحدث عرض',
+            'value' => $message ? $message->title.' — '.$message->body : 'لا يوجد عرض جديد',
+            ...($message ? ['changeMessage' => '%@'] : []),
+        ];
+        $pass['storeCard']['backFields'] = $backFields;
 
         $directory = storage_path('app/wallet-'.Str::uuid());
         File::makeDirectory($directory, 0700, true);

@@ -40,7 +40,7 @@ final class ProvisionGoogleWalletClass implements ShouldQueue
                 return;
             }
 
-            $name = trim((string) SystemConfig::get('sys_shop_name', '')) ?: 'بطاقة الولاء';
+            $name = GoogleWalletDesign::programTitle();
             $locations = GoogleLoyaltyPass::nearbyLocations();
             $design = GoogleWalletDesign::fingerprint();
             $branding = GoogleLoyaltyPass::classBranding();

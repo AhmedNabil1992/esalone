@@ -17,6 +17,7 @@ class Appointment extends Model
     protected $fillable = [
         'branch_id',
         'staff_member_id',
+        'salon_station_id',
         'customer_id',
         'contact_name',
         'contact_phone',
@@ -26,9 +27,13 @@ class Appointment extends Model
         'invoice_id',
         'start_at',
         'end_at',
+        'started_at',
+        'completed_at',
         'duration_minutes',
         'total_price',
+        'deposit_amount',
         'status',
+        'visit_type',
         'notes',
     ];
 
@@ -37,8 +42,11 @@ class Appointment extends Model
         return [
             'start_at' => 'datetime',
             'end_at' => 'datetime',
+            'started_at' => 'datetime',
+            'completed_at' => 'datetime',
             'duration_minutes' => 'integer',
             'total_price' => 'decimal:2',
+            'deposit_amount' => 'decimal:2',
             'reminder_sent_at' => 'datetime',
         ];
     }
@@ -53,6 +61,12 @@ class Appointment extends Model
     public function staffMember(): BelongsTo
     {
         return $this->belongsTo(StaffMember::class);
+    }
+
+    /** @return BelongsTo<SalonStation, $this> */
+    public function salonStation(): BelongsTo
+    {
+        return $this->belongsTo(SalonStation::class);
     }
 
     /** @return BelongsTo<Customer, $this> */
@@ -77,6 +91,18 @@ class Appointment extends Model
     public function items(): HasMany
     {
         return $this->hasMany(AppointmentService::class);
+    }
+
+    /** @return HasMany<AppointmentRetailItem, $this> */
+    public function retailItems(): HasMany
+    {
+        return $this->hasMany(AppointmentRetailItem::class);
+    }
+
+    /** @return HasMany<StaffCommission, $this> */
+    public function staffCommissions(): HasMany
+    {
+        return $this->hasMany(StaffCommission::class);
     }
 
     public static function hasConflict(

@@ -23,6 +23,8 @@ class SaveSalonServiceAction
         $validated = Validator::make($data, [
             'name' => ['required', 'string', 'max:120'],
             'category' => ['nullable', 'string', 'max:80'],
+            'required_station_type' => ['nullable', 'string', 'max:40'],
+            'gender_scope' => ['nullable', 'in:unisex,men,women'],
             'description' => ['nullable', 'string', 'max:5000'],
             'duration_minutes' => ['required', 'integer', 'min:1', 'max:1440'],
             'price' => ['required', 'numeric', 'min:0', 'max:99999999.99'],
@@ -32,6 +34,8 @@ class SaveSalonServiceAction
             'component_usages.*.quantity' => ['required', 'numeric', 'min:0.001', 'max:999999.999'],
             'component_usages.*.notes' => ['nullable', 'string', 'max:100'],
         ])->validate();
+
+        $validated['gender_scope'] ??= 'unisex';
 
         $shouldSyncComponents = array_key_exists('component_usages', $data);
         $componentUsages = $validated['component_usages'] ?? [];

@@ -8,6 +8,7 @@ use App\Models\Tenant\Appointment;
 use App\Models\Tenant\Customer;
 use App\Models\Tenant\SystemConfig;
 use App\Scopes\BranchScope;
+use App\Support\Tenant\TenantLocale;
 use Illuminate\Support\Facades\DB;
 
 final class LoyaltySummary
@@ -33,15 +34,17 @@ final class LoyaltySummary
         $hasDebt = (float) $debt > 0;
         $showDebt = in_array(SystemConfig::get('sys_wallet_show_debt', '0'), ['1', 1, true], true);
 
+        $currencySymbol = TenantLocale::currencySymbol();
+
         return [
             'name' => (string) $customer->name,
             'balance' => $balance,
             'debt' => $debt,
             'wallet_balance_label' => $hasDebt ? 'مبلغ مستحق' : 'الرصيد المتاح',
             'wallet_balance_value' => $hasDebt
-                ? ($showDebt ? $debt.' ج.م' : 'التفاصيل في حسابك')
-                : $balance.' ج.م',
-            'tier' => (string) ($customer->level?->is_active ? $customer->level->name : 'عضوة مميزة'),
+                ? ($showDebt ? $debt.' '.$currencySymbol : 'التفاصيل في حسابك')
+                : $balance.' '.$currencySymbol,
+            'tier' => (string) ($customer->level?->is_active ? $customer->level->name : GoogleWalletDesign::defaultTierLabel()),
             'customer_level_id' => $customer->level?->is_active ? $customer->customer_level_id : null,
             'points' => number_format((float) $customer->points, 2, '.', ''),
             'salon_visits' => $visits,

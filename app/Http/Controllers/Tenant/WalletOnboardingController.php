@@ -6,7 +6,7 @@ namespace App\Http\Controllers\Tenant;
 
 use App\Http\Controllers\Controller;
 use App\Models\Tenant\Customer;
-use App\Models\Tenant\SystemConfig;
+use App\Services\Tenant\GoogleWalletDesign;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -25,10 +25,11 @@ final class WalletOnboardingController extends Controller
             ]);
         }
 
-        $shopName = trim((string) SystemConfig::get('sys_shop_name', 'ESalone')) ?: 'ESalone';
+        $design = GoogleWalletDesign::resolveConfig();
+        $shopName = $design['program_title'];
 
         return response()
-            ->view('tenant.wallet.join', compact('shopName'))
+            ->view('tenant.wallet.join', compact('shopName', 'design'))
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -39,11 +40,13 @@ final class WalletOnboardingController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'min:2', 'max:60'],
             'phone' => ['required', 'string', 'min:7', 'max:20'],
+            'pin' => ['nullable', 'regex:/^\d{4,6}$/'],
         ], [
             'name.required' => 'يرجى إدخال الاسم.',
             'name.min' => 'الاسم قصير جدًا.',
             'phone.required' => 'يرجى إدخال رقم الهاتف.',
             'phone.min' => 'يرجى إدخال رقم هاتف صحيح.',
+            'pin.regex' => 'رمز الدخول السريع (PIN) يجب أن يتكون من 4 إلى 6 أرقام.',
         ]);
 
         $normalized = Customer::normalizePhone($validated['phone']);
@@ -67,14 +70,21 @@ final class WalletOnboardingController extends Controller
                 ->with('wallet_existing_phone', 'هذا الرقم مسجّل بالفعل لدينا. لحماية بياناتك وخصوصية رصيدك، اطلب رابط بطاقة الولاء من الاستقبال أو سجّل الدخول لحسابك.');
         }
 
+        $pin = filled($validated['pin'] ?? null) ? (string) $validated['pin'] : null;
+
         $customer = Customer::on('tenant')->create([
             'name' => trim($validated['name']),
             'phone' => $normalized,
             'email' => null,
-            'password' => null,
+            'password' => $pin,
             'is_active' => true,
             'wallet_token' => bin2hex(random_bytes(32)),
         ]);
+
+        if ($pin !== null) {
+            Auth::guard('customer')->login($customer, true);
+            $request->session()->regenerate();
+        }
 
         return redirect()
             ->route('tenant.wallet.hub', ['token' => $customer->wallet_token])

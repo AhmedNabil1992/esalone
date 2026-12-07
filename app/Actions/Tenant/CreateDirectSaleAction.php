@@ -30,7 +30,7 @@ class CreateDirectSaleAction
     public const string DISCOUNT_PERMISSION = 'Discount:DeviceControl';
 
     /**
-     * @param  array<int,array{catalog_item_id:int,quantity:int,unit_price:float,total_amount:float}>  $items
+     * @param  array<int,array{catalog_item_id:int,quantity:int|float,unit_price:float,total_amount:float,subject_name?:string}>  $items
      * @return array<string,mixed>
      */
     public function execute(
@@ -43,6 +43,7 @@ class CreateDirectSaleAction
         bool $depositRemainderToCustomerBalance = false,
         float $promotionDiscountAmount = 0,
         ?string $promotionDiscountReason = null,
+        float $depositAmount = 0,
     ): array {
         if (empty($items)) {
             throw new RuntimeException('يجب اختيار صنف واحد على الأقل.');
@@ -68,7 +69,7 @@ class CreateDirectSaleAction
 
         $defaultCashBox = $this->resolveCashBox($cashBoxId);
 
-        return DB::transaction(function () use ($items, $customerId, $discountAmount, $actor, $activeShift, $defaultCashBox, $paidAmount, $depositRemainderToCustomerBalance, $promotionDiscountAmount, $promotionDiscountReason): array {
+        return DB::transaction(function () use ($items, $customerId, $discountAmount, $actor, $activeShift, $defaultCashBox, $paidAmount, $depositRemainderToCustomerBalance, $promotionDiscountAmount, $promotionDiscountReason, $depositAmount): array {
             // Calculate totals
             $subtotal = 0;
             $catalogItems = [];
@@ -79,11 +80,12 @@ class CreateDirectSaleAction
                     throw new RuntimeException("الصنف {$item['catalog_item_id']} غير موجود.");
                 }
 
-                $catalogItems[$item['catalog_item_id']] = [
+                $catalogItems[] = [
                     'item' => $catalogItem,
                     'quantity' => $item['quantity'],
                     'unit_price' => $item['unit_price'],
                     'total_amount' => $item['total_amount'],
+                    'subject_name' => $item['subject_name'] ?? null,
                 ];
 
                 $subtotal += $item['total_amount'];
@@ -187,7 +189,7 @@ class CreateDirectSaleAction
                 'discount_reason' => $totalDiscount > 0 ? $composedDiscountReason : null,
                 'service_amount' => $serviceAmount,
                 'tax_amount' => $taxAmount,
-                'deposit_amount' => 0,
+                'deposit_amount' => round(max(0.0, $depositAmount), 2),
                 'final_amount' => $finalAmount,
                 'paid_amount' => $settledPaidAmount,
                 'remain_amount' => $storedRemainAmount,
@@ -198,9 +200,7 @@ class CreateDirectSaleAction
             // Record each item in market history and update stock
             $shiftNo = (int) ($activeShift->shift_no ?? 0);
             $now = Carbon::now();
-            $defaultWarehouse = Warehouse::query()
-                ->where('is_active', true)
-                ->first();
+            $defaultWarehouse = $this->resolveWarehouse($resolvedBranchId);
 
             foreach ($catalogItems as $catalogItem) {
                 $qtySold = (float) $catalogItem['quantity'];
@@ -345,7 +345,7 @@ class CreateDirectSaleAction
                     'branch_id' => $invoice->branch_id ?? $resolvedBranchId,
                     'customer_id' => $customerId,
                     'catalog_item_id' => $itemModel->id,
-                    'subject_name' => $itemModel->name,
+                    'subject_name' => $catalogItem['subject_name'] ?? $itemModel->name,
                     'unit_price' => $catalogItem['unit_price'],
                     'total_amount' => $catalogItem['total_amount'],
                     'unit_cost' => $averageCost,
@@ -558,6 +558,38 @@ class CreateDirectSaleAction
                 }
             }
         }
+    }
+
+    private function resolveWarehouse(?int $branchId): ?Warehouse
+    {
+        $configuredWarehouseId = (int) SystemConfig::get('sys_default_inventory', 0);
+        if ($configuredWarehouseId > 0) {
+            $configured = Warehouse::query()
+                ->whereKey($configuredWarehouseId)
+                ->where('is_active', true)
+                ->first();
+
+            if ($configured && ($branchId === null || (int) $configured->branch_id === $branchId)) {
+                return $configured;
+            }
+        }
+
+        if ($branchId !== null) {
+            $branchWarehouse = Warehouse::query()
+                ->where('branch_id', $branchId)
+                ->where('is_active', true)
+                ->orderBy('id')
+                ->first();
+
+            if ($branchWarehouse) {
+                return $branchWarehouse;
+            }
+        }
+
+        return Warehouse::query()
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->first();
     }
 
     private function resolveBranchId(?User $actor = null, ?Shift $shift = null, ?CashBox $cashBox = null): int

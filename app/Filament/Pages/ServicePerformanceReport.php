@@ -2,8 +2,11 @@
 
 namespace App\Filament\Pages;
 
+use App\Models\Tenant\MarketHistory;
 use App\Models\Tenant\SalonService;
+use App\Support\Tenant\SalonCatalog;
 use App\Support\Tenant\TenantClock;
+use App\Support\Tenant\TenantLocale;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Carbon\Carbon;
 use Closure;
@@ -18,6 +21,7 @@ use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Schema;
 
 class ServicePerformanceReport extends Page implements HasTable
 {
@@ -53,6 +57,7 @@ class ServicePerformanceReport extends Page implements HasTable
                     ->weight('bold'),
                 TextColumn::make('category')
                     ->label('التصنيف')
+                    ->formatStateUsing(fn (?string $state): string => SalonCatalog::categoryLabel($state))
                     ->placeholder('بدون تصنيف')
                     ->badge(),
                 TextColumn::make('completed_services_count')
@@ -62,9 +67,19 @@ class ServicePerformanceReport extends Page implements HasTable
                     ->summarize(Sum::make()->label('إجمالي مرات التقديم')),
                 TextColumn::make('recorded_service_value')
                     ->label('قيمة الخدمات المسجلة')
-                    ->money('EGP')
+                    ->money(fn (): string => TenantLocale::currencyCode())
                     ->sortable()
                     ->summarize(Sum::make()->label('إجمالي القيمة المسجلة')),
+                TextColumn::make('consumed_material_cost')
+                    ->label('تكلفة الخامات المستهلكة')
+                    ->state(fn (SalonService $record): string => TenantLocale::formatMoney((float) ($record->getAttribute('consumed_material_cost') ?? 0)))
+                    ->toggleable(),
+                TextColumn::make('estimated_profit')
+                    ->label('صافي ربح الخدمة')
+                    ->state(fn (SalonService $record): string => TenantLocale::formatMoney(
+                        (float) ($record->getAttribute('recorded_service_value') ?? 0) - (float) ($record->getAttribute('consumed_material_cost') ?? 0),
+                    ))
+                    ->color(fn (SalonService $record): string => ((float) ($record->getAttribute('recorded_service_value') ?? 0) - (float) ($record->getAttribute('consumed_material_cost') ?? 0)) >= 0 ? 'success' : 'danger'),
                 TextColumn::make('duration_minutes')
                     ->label('المدة المعتادة')
                     ->formatStateUsing(fn (int $state): string => "{$state} دقيقة")
@@ -126,7 +141,7 @@ class ServicePerformanceReport extends Page implements HasTable
         $from ??= $clock->nowLocal()->startOfMonth()->toDateString();
         $until ??= $clock->nowLocal()->toDateString();
 
-        return SalonService::query()
+        $query = SalonService::query()
             ->whereHas('appointmentServices', $this->serviceActivityConstraint($from, $until))
             ->withCount([
                 'appointmentServices as completed_services_count' => $this->serviceActivityConstraint($from, $until),
@@ -134,6 +149,24 @@ class ServicePerformanceReport extends Page implements HasTable
             ->withSum([
                 'appointmentServices as recorded_service_value' => $this->serviceActivityConstraint($from, $until),
             ], 'unit_price');
+
+        $connection = tenancy()->initialized ? 'tenant' : config('database.default');
+        if (Schema::connection($connection)->hasTable('market_history')) {
+            $fromUtc = $clock->localDateStartUtc($from);
+            $untilUtc = $clock->localDateEndUtc($until);
+
+            $query->addSelect([
+                'consumed_material_cost' => MarketHistory::query()
+                    ->selectRaw('COALESCE(SUM(market_history.total_cost), 0)')
+                    ->join('invoices', 'invoices.invoice_no', '=', 'market_history.invoice_no')
+                    ->whereColumn('market_history.catalog_item_id', 'salon_services.catalog_item_id')
+                    ->where('invoices.status', 'posted')
+                    ->whereNotNull('invoices.issued_at')
+                    ->whereBetween('invoices.issued_at', [$fromUtc, $untilUtc]),
+            ]);
+        }
+
+        return $query;
     }
 
     private function serviceActivityConstraint(string $from, string $until): Closure
