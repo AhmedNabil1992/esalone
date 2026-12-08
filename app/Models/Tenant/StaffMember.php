@@ -2,6 +2,7 @@
 
 namespace App\Models\Tenant;
 
+use App\Support\Tenant\WeeklySchedule;
 use App\Traits\BelongsToBranch;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
@@ -22,14 +23,11 @@ class StaffMember extends Model
         'commission_rate',
     ];
 
-    protected function casts(): array
-    {
-        return [
-            'is_active' => 'boolean',
-            'weekly_schedule' => 'array',
-            'commission_rate' => 'decimal:2',
-        ];
-    }
+    protected $casts = [
+        'is_active' => 'boolean',
+        'weekly_schedule' => 'array',
+        'commission_rate' => 'decimal:2',
+    ];
 
     /** @return HasMany<Appointment, $this> */
     public function appointments(): HasMany
@@ -45,41 +43,6 @@ class StaffMember extends Model
 
     public function isAvailableDuring(CarbonInterface $startsAt, CarbonInterface $endsAt): bool
     {
-        $schedule = $this->weekly_schedule ?? [];
-
-        if ($schedule === []) {
-            return true;
-        }
-
-        if (! $startsAt->isSameDay($endsAt)) {
-            return false;
-        }
-
-        $dayOfWeek = $startsAt->dayOfWeek;
-        $startTime = $startsAt->format('H:i');
-        $endTime = $endsAt->format('H:i');
-
-        foreach ($schedule as $slot) {
-            if ((int) ($slot['day_of_week'] ?? -1) !== $dayOfWeek) {
-                continue;
-            }
-
-            $opensAt = $slot['opens_at'] ?? null;
-            $closesAt = $slot['closes_at'] ?? null;
-
-            if (! is_string($opensAt)
-                || ! is_string($closesAt)
-                || ! preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D', $opensAt)
-                || ! preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D', $closesAt)
-                || $opensAt >= $closesAt) {
-                continue;
-            }
-
-            if ($startTime >= $opensAt && $endTime <= $closesAt) {
-                return true;
-            }
-        }
-
-        return false;
+        return WeeklySchedule::isAvailableDuring($this->weekly_schedule, $startsAt, $endsAt);
     }
 }

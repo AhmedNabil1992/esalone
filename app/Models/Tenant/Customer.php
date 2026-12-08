@@ -26,6 +26,7 @@ class Customer extends Authenticatable implements FilamentUser
         'points',
         'customer_level_id',
         'is_active',
+        'allow_ai_agent_booking',
         'password',
         'wallet_token',
     ];
@@ -41,6 +42,7 @@ class Customer extends Authenticatable implements FilamentUser
         'points' => 'decimal:2',
         'customer_level_id' => 'integer',
         'is_active' => 'boolean',
+        'allow_ai_agent_booking' => 'boolean',
         'password' => 'hashed',
     ];
 
@@ -68,6 +70,12 @@ class Customer extends Authenticatable implements FilamentUser
     public function invoices(): HasMany
     {
         return $this->hasMany(Invoice::class, 'customer_id');
+    }
+
+    /** @return HasMany<CustomerAgentToken, $this> */
+    public function agentTokens(): HasMany
+    {
+        return $this->hasMany(CustomerAgentToken::class, 'customer_id');
     }
 
     public function ensureWalletToken(): string

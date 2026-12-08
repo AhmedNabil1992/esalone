@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace App\Actions\Tenant;
 
 use App\Models\Tenant\Appointment;
+use App\Models\Tenant\Branch;
 use App\Models\Tenant\SalonPackage;
 use App\Models\Tenant\SalonService;
 use App\Models\Tenant\SalonStation;
 use App\Models\Tenant\StaffMember;
 use App\Models\Tenant\User;
 use App\Scopes\BranchScope;
+use App\Services\Tenant\BookingScheduleGuard;
 use App\Support\Tenant\TenantClock;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -74,6 +76,8 @@ class SaveAppointmentAction
         }
 
         return DB::transaction(function () use ($validated, $appointment, $actor, $branchId, $serviceIds, $packageIds, $visitType): Appointment {
+            $branch = Branch::query()->where('is_active', true)->findOrFail($branchId);
+
             $staffMember = null;
             if (! empty($validated['staff_member_id'])) {
                 $staffMember = StaffMember::query()
@@ -139,7 +143,8 @@ class SaveAppointmentAction
                 ? Appointment::query()
                     ->withoutGlobalScope(BranchScope::class)
                     ->lockForUpdate()
-                    ->findOrFail($appointment->getKey())
+                    ->whereKey((int) $appointment->getKey())
+                    ->firstOrFail()
                 : new Appointment;
 
             if (! $actor->hasAnyRole(['owner', 'super_admin', 'Admin'])
@@ -224,13 +229,20 @@ class SaveAppointmentAction
             }
 
             $durationMinutes = max(1, $durationMinutes);
-            $startAt = Carbon::parse($validated['start_at']);
-            $endAt = $startAt->copy()->addMinutes($durationMinutes);
             $timeZone = app(TenantClock::class)->timezone();
-            $scheduleStartAt = Carbon::parse($validated['start_at'], $timeZone);
-            $scheduleEndAt = $scheduleStartAt->copy()->addMinutes($durationMinutes);
+            $startAt = Carbon::parse($validated['start_at'])->utc();
+            $endAt = $startAt->copy()->addMinutes($durationMinutes);
+            $scheduleStartAt = $startAt->copy()->setTimezone($timeZone);
+            $scheduleEndAt = $endAt->copy()->setTimezone($timeZone);
+            $excludeAppointmentId = $lockedAppointment->exists ? (int) $lockedAppointment->getKey() : null;
+            $isReservedScheduled = $visitType !== 'walk_in' && in_array($validated['status'], Appointment::RESERVED_STATUSES, true);
 
-            if ($staffMember && $visitType !== 'walk_in' && in_array($validated['status'], Appointment::RESERVED_STATUSES, true)
+            $guard = app(BookingScheduleGuard::class);
+            if ($isReservedScheduled) {
+                $guard->ensureBranchOpen($branch, $scheduleStartAt, $scheduleEndAt);
+            }
+
+            if ($staffMember && $isReservedScheduled
                 && ! $staffMember->isAvailableDuring($scheduleStartAt, $scheduleEndAt)) {
                 throw ValidationException::withMessages([
                     'start_at' => 'الموظف لا يعمل خلال الفترة المحددة في جدول دوامه.',
@@ -242,23 +254,79 @@ class SaveAppointmentAction
                 $staffMember->getKey(),
                 $startAt->toDateTimeString(),
                 $endAt->toDateTimeString(),
-                $lockedAppointment->exists ? $lockedAppointment->getKey() : null,
+                $excludeAppointmentId,
             )) {
                 throw ValidationException::withMessages([
                     'start_at' => 'هذا الموظف لديه موعد آخر يتعارض مع الفترة الزمنية المحددة.',
                 ]);
             }
 
-            if ($station && SalonStation::hasConflict(
+            if ($isReservedScheduled && ! empty($validated['customer_id'])) {
+                $guard->ensureCustomerAvailable(
+                    $branchId,
+                    (int) $validated['customer_id'],
+                    null,
+                    $startAt,
+                    $endAt,
+                    $excludeAppointmentId,
+                );
+            }
+
+            if ($station && $isReservedScheduled) {
+                $guard->ensureStationAvailable(
+                    $station,
+                    $branchId,
+                    $scheduleStartAt,
+                    $scheduleEndAt,
+                    $startAt,
+                    $endAt,
+                    $excludeAppointmentId,
+                );
+            } elseif ($station && SalonStation::hasConflict(
                 $branchId,
                 $station->getKey(),
                 $startAt->toDateTimeString(),
                 $endAt->toDateTimeString(),
-                $lockedAppointment->exists ? $lockedAppointment->getKey() : null,
+                $excludeAppointmentId,
             )) {
                 throw ValidationException::withMessages([
                     'salon_station_id' => 'الكرسي أو الغرفة المحددة مشغولة أو محجوزة في هذا التوقيت.',
                 ]);
+            } elseif ($station === null && $isReservedScheduled) {
+                /** @var list<SalonService> $requestedServices */
+                $requestedServices = $servicesById->values()->all();
+                foreach ($packagesById as $package) {
+                    foreach ($package->allocatedServicePrices() as $allocated) {
+                        $requestedServices[] = $allocated['service'];
+                    }
+                }
+
+                $requiredStationType = $guard->resolveRequiredStationType($requestedServices);
+                $stationAvailability = $guard->availableStationsForSlot(
+                    $branchId,
+                    $requiredStationType,
+                    $scheduleStartAt,
+                    $scheduleEndAt,
+                    $startAt,
+                    $endAt,
+                    $staffMember?->getKey(),
+                    $excludeAppointmentId,
+                );
+
+                if ($stationAvailability['enforced'] && $stationAvailability['stations'] === []) {
+                    throw ValidationException::withMessages([
+                        'salon_station_id' => 'جميع الكراسي أو الغرف المناسبة مشغولة أو خارج ساعات التشغيل في هذا التوقيت.',
+                    ]);
+                }
+
+                $station = $stationAvailability['stations'][0] ?? null;
+                if ($station !== null) {
+                    foreach ($linePayloads as $index => $line) {
+                        if (empty($line['salon_station_id'])) {
+                            $linePayloads[$index]['salon_station_id'] = $station->getKey();
+                        }
+                    }
+                }
             }
 
             $lockedAppointment->fill([

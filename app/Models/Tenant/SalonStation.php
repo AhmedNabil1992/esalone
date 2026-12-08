@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Models\Tenant;
 
 use App\Scopes\BranchScope;
+use App\Support\Tenant\WeeklySchedule;
 use App\Traits\BelongsToBranch;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -25,15 +27,19 @@ class SalonStation extends Model
         'status',
         'sort_order',
         'notes',
+        'weekly_schedule',
         'is_active',
     ];
 
-    protected function casts(): array
+    protected $casts = [
+        'sort_order' => 'integer',
+        'is_active' => 'boolean',
+        'weekly_schedule' => 'array',
+    ];
+
+    public function isAvailableDuring(CarbonInterface $startsAt, CarbonInterface $endsAt): bool
     {
-        return [
-            'sort_order' => 'integer',
-            'is_active' => 'boolean',
-        ];
+        return WeeklySchedule::isAvailableDuring($this->weekly_schedule, $startsAt, $endsAt);
     }
 
     /** @return BelongsTo<Branch, $this> */

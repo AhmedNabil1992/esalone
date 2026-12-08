@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Tenant\AgentBookingApiController;
+use App\Http\Controllers\Tenant\AgentOAuthController;
 use App\Http\Controllers\Tenant\AppleWalletPassController;
 use App\Http\Controllers\Tenant\AppleWalletUpdateController;
 use App\Http\Controllers\Tenant\GoogleWalletPassController;
@@ -19,12 +21,14 @@ use App\Http\Controllers\Tenant\WalletOnboardingController;
 use App\Http\Controllers\Tenant\WalletQuickBookingController;
 use App\Http\Controllers\Tenant\WalletVisitArtworkController;
 use App\Http\Middleware\EnsureTenantIsActive;
+use App\Mcp\Servers\SalonBookingMcpServer;
 use App\Models\Tenant\Customer;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Laravel\Mcp\Facades\Mcp;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
 use Stancl\Tenancy\Middleware\PreventAccessFromCentralDomains;
 
@@ -47,11 +51,76 @@ Route::get('/customer/wallet/artwork/v1/{theme}/{style}/{slots}/{filled}.png', W
     ->name('tenant.customer.wallet.artwork');
 
 Route::middleware([
+    InitializeTenancyByDomain::class,
+    PreventAccessFromCentralDomains::class,
+    EnsureTenantIsActive::class,
+    'throttle:60,1',
+])->group(function (): void {
+    Mcp::web('/mcp/booking', SalonBookingMcpServer::class)
+        ->withoutMiddleware(PreventRequestForgery::class);
+
+    Route::get('/llms.txt', [AgentBookingApiController::class, 'llmsTxt'])
+        ->name('tenant.agent.llms');
+
+    Route::get('/.well-known/oauth-protected-resource', [AgentOAuthController::class, 'protectedResourceMetadata'])
+        ->name('tenant.oauth.protected-resource');
+    Route::get('/.well-known/oauth-protected-resource/{path}', [AgentOAuthController::class, 'protectedResourceMetadata'])
+        ->where('path', '.*')
+        ->name('tenant.oauth.protected-resource.nested');
+    Route::get('/.well-known/oauth-authorization-server', [AgentOAuthController::class, 'authorizationServerMetadata'])
+        ->name('tenant.oauth.authorization-server');
+
+    Route::post('/oauth/register', [AgentOAuthController::class, 'register'])
+        ->withoutMiddleware(PreventRequestForgery::class)
+        ->name('tenant.oauth.register');
+    Route::post('/oauth/token', [AgentOAuthController::class, 'token'])
+        ->withoutMiddleware(PreventRequestForgery::class)
+        ->name('tenant.oauth.token');
+
+    Route::prefix('/api/agent/v1')->group(function (): void {
+        Route::get('/openapi.json', [AgentBookingApiController::class, 'openApi'])->name('tenant.agent.openapi');
+        Route::get('/salon', [AgentBookingApiController::class, 'salonInfo'])->name('tenant.agent.salon');
+        Route::get('/catalog', [AgentBookingApiController::class, 'catalog'])->name('tenant.agent.catalog');
+        Route::get('/availability', [AgentBookingApiController::class, 'availability'])->name('tenant.agent.availability');
+
+        Route::middleware('throttle:15,1')->post('/auth/pin', [AgentBookingApiController::class, 'authPin'])
+            ->withoutMiddleware(PreventRequestForgery::class)
+            ->name('tenant.agent.auth.pin');
+        Route::middleware('throttle:10,1')->post('/auth/otp/request', [AgentBookingApiController::class, 'requestOtp'])
+            ->withoutMiddleware(PreventRequestForgery::class)
+            ->name('tenant.agent.auth.otp.request');
+        Route::middleware('throttle:15,1')->post('/auth/otp/verify', [AgentBookingApiController::class, 'verifyOtp'])
+            ->withoutMiddleware(PreventRequestForgery::class)
+            ->name('tenant.agent.auth.otp.verify');
+
+        Route::post('/appointments', [AgentBookingApiController::class, 'book'])
+            ->withoutMiddleware(PreventRequestForgery::class)
+            ->name('tenant.agent.appointments.store');
+        Route::get('/appointments', [AgentBookingApiController::class, 'listAppointments'])
+            ->name('tenant.agent.appointments.index');
+        Route::delete('/appointments/{appointment}', [AgentBookingApiController::class, 'cancelAppointment'])
+            ->withoutMiddleware(PreventRequestForgery::class)
+            ->name('tenant.agent.appointments.destroy');
+        Route::get('/loyalty', [AgentBookingApiController::class, 'loyalty'])
+            ->name('tenant.agent.loyalty');
+    });
+});
+
+Route::middleware([
     'web',
     InitializeTenancyByDomain::class,
     PreventAccessFromCentralDomains::class,
     EnsureTenantIsActive::class,
 ])->group(function () {
+    Route::get('/oauth/authorize', [AgentOAuthController::class, 'showAuthorize'])
+        ->name('tenant.oauth.authorize');
+    Route::post('/oauth/authorize', [AgentOAuthController::class, 'approveAuthorize'])
+        ->name('tenant.oauth.authorize.approve');
+    Route::get('/agent/confirm/{token}', [AgentBookingApiController::class, 'confirmByWhatsAppToken'])
+        ->where('token', '[a-f0-9]{64}')
+        ->name('tenant.agent.confirm');
+    Route::get('/ai-booking', [AgentBookingApiController::class, 'connectPage'])
+        ->name('tenant.agent.connect-page');
     Broadcast::routes();
 
     Route::get('/', [LandingPageController::class, 'index'])
@@ -115,6 +184,15 @@ Route::middleware([
             Route::get('/apple', [AppleWalletPassController::class, 'fromToken'])
                 ->middleware('throttle:10,1')
                 ->name('tenant.wallet.apple');
+            Route::post('/ai-agent/toggle', [WalletHubController::class, 'toggleAiAgent'])
+                ->name('tenant.wallet.ai-agent.toggle');
+            Route::get('/ai-agent/connect/{platform}', [WalletHubController::class, 'connectAiAgent'])
+                ->whereIn('platform', ['claude', 'chatgpt', 'gemini', 'ai_studio'])
+                ->name('tenant.wallet.ai-agent.connect');
+            Route::post('/ai-agent/tokens', [WalletHubController::class, 'createAiAgentToken'])
+                ->name('tenant.wallet.ai-agent.tokens.create');
+            Route::delete('/ai-agent/tokens/{tokenId}', [WalletHubController::class, 'revokeAiAgentToken'])
+                ->name('tenant.wallet.ai-agent.tokens.revoke');
         });
 
     Route::get('/customer/wallet/google', [GoogleWalletPassController::class, 'fromCustomer'])

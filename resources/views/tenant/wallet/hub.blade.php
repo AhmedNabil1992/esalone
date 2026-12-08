@@ -356,8 +356,128 @@
                         </div>
                     </section>
                 @endif
+
+                @if (($agentSettings['enabled'] ?? false) === true)
+                    @php
+                        $aiAllowed = ($customer->allow_ai_agent_booking ?? true) !== false;
+                        $agentTokensList = $agentTokens ?? collect();
+                        $links = $agentLinks ?? \App\Services\Tenant\AgentBooking\AgentConnectLinks::forCustomer($customer, $token);
+                        $claudeHref = $links['wallet_connect_routes']['claude'] ?? $links['claude_url'];
+                        $chatgptHref = $links['wallet_connect_routes']['chatgpt'] ?? $links['chatgpt_url'];
+                        $geminiHref = $links['wallet_connect_routes']['gemini'] ?? $links['gemini_url'];
+                        $aiStudioHref = $links['wallet_connect_routes']['ai_studio'] ?? $links['ai_studio_url'];
+                    @endphp
+                    <section class="panel" aria-labelledby="ai-agent-heading">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px">
+                            <h2 id="ai-agent-heading" style="margin:0">احجز بمساعدك الذكي (AI)</h2>
+                            <span style="padding:4px 10px;border-radius:999px;font-size:.72rem;font-weight:800;background:{{ $aiAllowed ? 'rgba(16,185,129,.14)' : 'rgba(220,38,38,.12)' }};color:{{ $aiAllowed ? '#059669' : '#dc2626' }}">
+                                {{ $aiAllowed ? 'مفعّل' : 'متوقف' }}
+                            </span>
+                        </div>
+                        <p class="muted">اختر المساعد الذكي المفضل لديك لربطه بضغطة واحدة والبدء في حجز المواعيد بدون حفظ أكواد أو روابط.</p>
+
+                        @if (session('new_ai_agent_token'))
+                            <div class="alert alert-success" style="word-break:break-all;font-size:.78rem">
+                                انسخ مفتاح الربط الآن (يظهر مرة واحدة فقط):<br>
+                                <code dir="ltr" style="font-weight:800">{{ session('new_ai_agent_token') }}</code>
+                            </div>
+                        @endif
+
+                        <div id="wallet-ai-toast" class="alert alert-success" style="display:none;font-size:.78rem" role="status" aria-live="polite"></div>
+
+                        @if ($aiAllowed)
+                            <div style="display:grid;gap:9px;margin-bottom:14px">
+                                <a class="btn btn-primary" href="{{ $claudeHref }}" target="_blank" rel="noopener" style="justify-content:space-between">
+                                    <span>ربط مباشر مع Claude</span>
+                                    <small style="font-size:.7rem;opacity:.92">تلقائي بضغطة واحدة</small>
+                                </a>
+                                <a class="btn btn-card" href="{{ $chatgptHref }}" target="_blank" rel="noopener" style="justify-content:space-between">
+                                    <span>احجز عبر ChatGPT</span>
+                                    <small style="font-size:.7rem;opacity:.85">{{ $links['chatgpt_custom_url'] ? 'مساعد الصالون الرسمي' : 'شات جاهز فوراً' }}</small>
+                                </a>
+                                <a class="btn" href="{{ $geminiHref }}" target="_blank" rel="noopener" data-copy-prompt="{{ $links['safe_prompt'] }}" data-toast="✓ تم نسخ أمر الحجز تلقائياً — الصقه في Gemini واضغط إرسال" style="justify-content:space-between">
+                                    <span>افتح Google Gemini</span>
+                                    <small style="font-size:.7rem;color:var(--muted)">نسخ تلقائي للأمر</small>
+                                </a>
+                            </div>
+
+                            <details @if (session('new_ai_agent_token') || $agentTokensList->isNotEmpty()) open @endif style="margin-bottom:14px;padding:12px;border-radius:14px;background:var(--surface-alt);border:1px solid var(--line)">
+                                <summary style="cursor:pointer;font-weight:700;font-size:.82rem">خيارات متقدمة وإدارة الأجهزة المرتبطة</summary>
+                                <div style="margin-top:12px;display:grid;gap:10px">
+                                    <div style="display:flex;flex-wrap:wrap;gap:8px">
+                                        <a class="btn" style="min-height:36px;padding:0 11px;font-size:.75rem" href="{{ $aiStudioHref }}" target="_blank" rel="noopener">Google AI Studio</a>
+                                        <a class="btn" style="min-height:36px;padding:0 11px;font-size:.75rem" href="{{ $links['cursor_url'] }}">إضافة إلى Cursor</a>
+                                        <a class="btn" style="min-height:36px;padding:0 11px;font-size:.75rem" href="{{ $links['vscode_url'] }}">إضافة إلى VS Code</a>
+                                        <button type="button" class="btn" style="min-height:36px;padding:0 11px;font-size:.75rem" data-copy-text="{{ $links['mcp_url'] }}" data-toast="✓ تم نسخ رابط MCP">نسخ رابط MCP</button>
+                                        <button type="button" class="btn" style="min-height:36px;padding:0 11px;font-size:.75rem" data-copy-text="{{ $links['safe_prompt'] }}" data-toast="✓ تم نسخ رسالة الحجز">نسخ رسالة الحجز</button>
+                                    </div>
+
+                                    <div style="font-size:.74rem;color:var(--muted)">
+                                        رابط MCP: <code dir="ltr" style="word-break:break-all;font-weight:700;color:var(--ink)">{{ $links['mcp_url'] }}</code>
+                                    </div>
+
+                                    <form method="POST" action="{{ route('tenant.wallet.ai-agent.tokens.create', ['token' => $token]) }}" style="display:flex;gap:8px">
+                                        @csrf
+                                        <input name="name" type="text" placeholder="اسم المساعد (مثلاً: ChatGPT)" required style="min-height:40px">
+                                        <button type="submit" class="btn btn-primary" style="white-space:nowrap;min-height:40px">إنشاء مفتاح</button>
+                                    </form>
+
+                                    @if ($agentTokensList->isNotEmpty())
+                                        <div class="res-list">
+                                            @foreach ($agentTokensList as $agentToken)
+                                                <div class="res-item">
+                                                    <div>
+                                                        <strong>{{ $agentToken->name }}</strong>
+                                                        <small>{{ $agentToken->auth_method }} · {{ $agentToken->last_used_at ? 'آخر استخدام: '.$agentToken->last_used_at->diffForHumans() : 'لم يُستخدم بعد' }}</small>
+                                                    </div>
+                                                    <form method="POST" action="{{ route('tenant.wallet.ai-agent.tokens.revoke', ['token' => $token, 'tokenId' => $agentToken->id]) }}">
+                                                        @csrf
+                                                        @method('DELETE')
+                                                        <button type="submit" class="btn" style="min-height:36px;padding:0 10px;color:var(--danger)">إلغاء</button>
+                                                    </form>
+                                                </div>
+                                            @endforeach
+                                        </div>
+                                    @endif
+                                </div>
+                            </details>
+                        @endif
+
+                        <form method="POST" action="{{ route('tenant.wallet.ai-agent.toggle', ['token' => $token]) }}">
+                            @csrf
+                            <input type="hidden" name="enabled" value="{{ $aiAllowed ? 0 : 1 }}">
+                            <button type="submit" class="btn" style="width:100%">
+                                {{ $aiAllowed ? 'إيقاف السماح للمساعد الذكي بالحجز' : 'تفعيل السماح للمساعد الذكي بالحجز' }}
+                            </button>
+                        </form>
+                    </section>
+                @endif
             </div>
         </div>
     </main>
+
+    <script>
+        (function () {
+            const toast = document.getElementById('wallet-ai-toast');
+            function notify(message) {
+                if (!toast) return;
+                toast.textContent = message;
+                toast.style.display = 'block';
+            }
+            function copyText(text) {
+                if (!text) return;
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(text).catch(function () {});
+                }
+            }
+            document.querySelectorAll('[data-copy-prompt], [data-copy-text]').forEach(function (el) {
+                el.addEventListener('click', function () {
+                    const text = el.getAttribute('data-copy-prompt') || el.getAttribute('data-copy-text');
+                    copyText(text);
+                    notify(el.getAttribute('data-toast') || 'تم النسخ');
+                });
+            });
+        })();
+    </script>
 </body>
 </html>

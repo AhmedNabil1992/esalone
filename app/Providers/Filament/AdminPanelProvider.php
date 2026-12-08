@@ -231,11 +231,8 @@ class AdminPanelProvider extends PanelProvider
                     // ->icon() // Customize the icon of the lockscreen.
                     ->enablePlugin(), // Enable the plugin.
                 FilamentBackgroundsPlugin::make()
-                // ->showAttribution(false)
-                // ->imageProvider(
-                //     TenantBackgroundsProvider::make()
-                // )
-                ,
+                    ->showAttribution(false)
+                    ->imageProvider(TenantBackgroundsProvider::make()),
                 FilamentEvolutionPlugin::make()
                     ->whatsappInstanceResource() // عشان يظهر شاشة ربط الأرقام
                     ->viewMessageHistory(),

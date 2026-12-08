@@ -1,53 +1,65 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Tenancy;
 
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Swis\Filament\Backgrounds\Contracts\ProvidesImages;
 use Swis\Filament\Backgrounds\Image;
 use Throwable;
 
-class TenantBackgroundsProvider implements ProvidesImages
+final class TenantBackgroundsProvider implements ProvidesImages
 {
     public static function make(): static
     {
-        return new static;
+        return new self;
     }
 
     public function getImage(): Image
     {
-        // 1. مسار الصورة الاحتياطية (لو العميل معندوش صور أو فولدره ممسوح)
-        // تأكد إنك حاطط صورة اسمها default.png جوه مجلد public/images/backgrounds/
-        $defaultUrl = asset('images/backgrounds/default.png');
-
-        // 2. التأكد إن فيه عميل فعلياً فاتح السيستم
-        if (! tenant('id')) {
-            return new Image($defaultUrl);
-        }
+        $default = new Image('url("'.asset('images/backgrounds/default.png').'")');
 
         try {
-            // 3. قراءة الملفات من الديسك المربوط بالعميل أوتوماتيك
-            $files = Storage::disk('public')->files('backgrounds');
+            if (tenant('id')) {
+                $files = collect(Storage::disk('public')->files('backgrounds'))
+                    ->filter(fn (string $path): bool => $this->isSupportedImage($path))
+                    ->sort()
+                    ->values();
 
-            if (empty($files)) {
-                return new Image($defaultUrl);
+                if ($files->isNotEmpty()) {
+                    $url = str_replace(' ', '%20', tenant_asset((string) $files->first()));
+
+                    return new Image('url("'.$url.'")');
+                }
             }
 
-            // 4. اختيار صورة عشوائية
-            $randomFile = $files[array_rand($files)];
+            $centralDir = storage_path('app/public/backgrounds');
+            if (File::isDirectory($centralDir)) {
+                $centralFiles = collect(File::files($centralDir))
+                    ->filter(fn ($file): bool => $this->isSupportedImage($file->getFilename()))
+                    ->sortBy(fn ($file): string => $file->getFilename())
+                    ->values();
 
-            // السحر هنا: استخدام tenant_asset لضمان الدخول على الـ Storage الصحيح
-            $url = tenant_asset($randomFile);
+                if ($centralFiles->isNotEmpty()) {
+                    $filename = $centralFiles->first()->getFilename();
+                    $url = asset('storage/backgrounds/'.rawurlencode($filename));
 
-            // معالجة المسافات في اسم الملف عشان متكسرش الـ CSS
-            $url = str_replace(' ', '%20', $url);
+                    return new Image('url("'.$url.'")');
+                }
+            }
 
-            // إرجاع الرابط مباشرة للكلاس
-            return new Image($url);
-
-        } catch (Throwable $e) {
-            // لو حصل أي خطأ، نرجع للاحتياطي
-            return new Image($defaultUrl);
+            return $default;
+        } catch (Throwable) {
+            return $default;
         }
+    }
+
+    private function isSupportedImage(string $path): bool
+    {
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+
+        return in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true);
     }
 }

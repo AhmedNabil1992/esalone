@@ -8,10 +8,12 @@ use App\Models\Tenant\Branch;
 use App\Models\Tenant\StaffMember;
 use App\Models\Tenant\User;
 use App\Support\Tenant\SalonCatalog;
+use App\Support\Tenant\WeeklySchedule;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 
@@ -71,6 +73,16 @@ class SalonStationForm
                 Textarea::make('notes')
                     ->label('ملاحظات')
                     ->rows(2)
+                    ->columnSpanFull(),
+                Section::make('جدول تشغيل الكرسي / الغرفة (اختياري)')
+                    ->description('إذا تُرك فارغاً يلتزم الكرسي أو الغرفة بمواعيد عمل الفرع تلقائياً.')
+                    ->schema([
+                        WeeklySchedule::repeater(
+                            'weekly_schedule',
+                            'أيام وساعات التشغيل',
+                            'إضافة فترة تشغيل',
+                        )->columnSpanFull(),
+                    ])
                     ->columnSpanFull(),
                 Toggle::make('is_active')
                     ->label('مفعّل')

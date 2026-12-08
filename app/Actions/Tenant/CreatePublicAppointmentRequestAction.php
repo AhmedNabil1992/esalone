@@ -9,9 +9,11 @@ use App\Models\Tenant\SalonService;
 use App\Models\Tenant\StaffMember;
 use App\Models\Tenant\SystemConfig;
 use App\Scopes\BranchScope;
+use App\Services\Tenant\BookingScheduleGuard;
 use App\Services\Tenant\SalonPromotionPricing;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -85,11 +87,13 @@ class CreatePublicAppointmentRequestAction
 
             $durationMinutes = (int) $services->sum('duration_minutes');
             $endAt = $startAt->copy()->addMinutes($durationMinutes);
+            $localStart = $startAt->copy()->setTimezone($timeZone);
+            $localEnd = $endAt->copy()->setTimezone($timeZone);
 
-            if (! $staffMember->isAvailableDuring(
-                $startAt->copy()->setTimezone($timeZone),
-                $endAt->copy()->setTimezone($timeZone),
-            )) {
+            $guard = app(BookingScheduleGuard::class);
+            $guard->ensureBranchOpen($branch, $localStart, $localEnd);
+
+            if (! $staffMember->isAvailableDuring($localStart, $localEnd)) {
                 throw ValidationException::withMessages([
                     'start_at' => 'الموظف لا يعمل خلال الفترة المحددة في جدول دوامه.',
                 ]);
@@ -106,15 +110,45 @@ class CreatePublicAppointmentRequestAction
                 ]);
             }
 
+            $guard->ensureCustomerAvailable(
+                $branchId,
+                $resolvedCustomerId,
+                (string) $validated['contact_phone'],
+                $startAt,
+                $endAt,
+            );
+
+            $requiredStationType = $guard->resolveRequiredStationType($services);
+            $stationAvailability = $guard->availableStationsForSlot(
+                $branchId,
+                $requiredStationType,
+                $localStart,
+                $localEnd,
+                $startAt,
+                $endAt,
+                (int) $staffMember->getKey(),
+            );
+
+            if ($stationAvailability['enforced'] && $stationAvailability['stations'] === []) {
+                throw ValidationException::withMessages([
+                    'start_at' => 'جميع الكراسي أو الغرف المناسبة لهذه الخدمة مشغولة أو خارج ساعات التشغيل في هذا التوقيت. اختر وقتًا آخر.',
+                ]);
+            }
+
+            $assignedStation = $stationAvailability['stations'][0] ?? null;
+            $connection = tenancy()->initialized ? 'tenant' : config('database.default');
+            $hasAppointmentStationColumn = Schema::connection($connection)->hasColumn('appointments', 'salon_station_id');
+            $hasItemStationColumn = Schema::connection($connection)->hasColumn('appointment_services', 'salon_station_id');
+
             $promoQuote = app(SalonPromotionPricing::class)->quote(
                 $branchId,
                 $services,
-                $startAt->copy()->setTimezone($timeZone),
+                $localStart,
                 $customerLevelId,
             );
 
             $token = bin2hex(random_bytes(32));
-            $appointment = Appointment::query()->create([
+            $appointmentPayload = [
                 'branch_id' => $branchId,
                 'staff_member_id' => $staffMember->getKey(),
                 'customer_id' => $resolvedCustomerId,
@@ -127,15 +161,24 @@ class CreatePublicAppointmentRequestAction
                 'total_price' => $promoQuote['net_amount'],
                 'status' => 'requested',
                 'notes' => $validated['notes'] ?? null,
-            ]);
+            ];
+            if ($hasAppointmentStationColumn && $assignedStation !== null) {
+                $appointmentPayload['salon_station_id'] = $assignedStation->getKey();
+            }
+
+            $appointment = Appointment::query()->create($appointmentPayload);
 
             foreach ($services as $service) {
-                $appointment->items()->create([
+                $itemPayload = [
                     'salon_service_id' => $service->getKey(),
                     'service_name' => $service->name,
                     'duration_minutes' => $service->duration_minutes,
                     'unit_price' => $service->price,
-                ]);
+                ];
+                if ($hasItemStationColumn && $assignedStation !== null) {
+                    $itemPayload['salon_station_id'] = $assignedStation->getKey();
+                }
+                $appointment->items()->create($itemPayload);
             }
 
             return [

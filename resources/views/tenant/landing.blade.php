@@ -200,7 +200,12 @@
                             <p style="color:rgba(255,255,255,.9)">سجّل بالاسم ورقم الهاتف فقط في ثوانٍ، أضف بطاقتك إلى Apple Wallet أو Google Wallet واحجز مواعيدك وادخل لحسابك بلمسة واحدة.</p>
                         </div>
                     </div>
-                    <a class="btn" style="background:#fff;color:var(--text)" href="{{ route('tenant.wallet.join', absolute: false) }}">احصل على بطاقة الولاء</a>
+                    <div style="display:flex;gap:10px;flex-wrap:wrap">
+                        @if(\App\Services\Tenant\AgentBooking\AgentBookingSettings::isEnabled())
+                            <a class="btn" style="background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.35)" href="{{ route('tenant.agent.connect-page', absolute: false) }}">احجز بالمساعد الذكي (AI)</a>
+                        @endif
+                        <a class="btn" style="background:#fff;color:var(--text)" href="{{ route('tenant.wallet.join', absolute: false) }}">احصل على بطاقة الولاء</a>
+                    </div>
                 </div>
             </div>
         </section>

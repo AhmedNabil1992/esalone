@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Tenant\Branches\Schemas;
 
 use App\Models\Tenant\Branch;
+use App\Support\Tenant\WeeklySchedule;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section;
@@ -44,6 +45,15 @@ class BranchForm
                             ->default(true),
                     ])
                     ->columns(2),
+                Section::make('مواعيد العمل الأسبوعية للفرع')
+                    ->description('تُطبق تلقائياً على الحجز الأونلاين وحجز المحفظة والمساعد الذكي وحجوزات الموظفين.')
+                    ->schema([
+                        WeeklySchedule::repeater(
+                            'weekly_schedule',
+                            'أيام وساعات عمل الفرع',
+                            'إضافة فترة عمل',
+                        )->columnSpanFull(),
+                    ]),
             ]);
     }
 }

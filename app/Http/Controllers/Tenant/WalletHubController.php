@@ -9,8 +9,12 @@ use App\Http\Controllers\Controller;
 use App\Jobs\Tenant\RefreshCustomerWallet;
 use App\Models\Tenant\Appointment;
 use App\Models\Tenant\Customer;
+use App\Models\Tenant\CustomerAgentToken;
 use App\Models\Tenant\SystemConfig;
 use App\Scopes\BranchScope;
+use App\Services\Tenant\AgentBooking\AgentBookingAuthService;
+use App\Services\Tenant\AgentBooking\AgentBookingSettings;
+use App\Services\Tenant\AgentBooking\AgentConnectLinks;
 use App\Services\Tenant\GoogleLoyaltyPass;
 use App\Services\Tenant\GoogleWalletDesign;
 use App\Services\Tenant\LoyaltySummary;
@@ -20,6 +24,7 @@ use App\Support\Tenant\TenantLocale;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -42,6 +47,23 @@ final class WalletHubController extends Controller
         $qrSvg = $design['show_qr']
             ? QrSvg::make('loyalty:web:'.$customer->id.':'.substr($token, 0, 16), 132)
             : null;
+
+        $agentTokens = CustomerAgentToken::query()
+            ->where('customer_id', $customer->id)
+            ->whereNull('revoked_at')
+            ->where(function ($q): void {
+                $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
+            })
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get();
+        $agentSettings = [
+            'enabled' => AgentBookingSettings::isEnabled(),
+            'methods' => AgentBookingSettings::supportedAuthMethods(),
+            'mcp_url' => url('/mcp/booking'),
+            'openapi_url' => url('/api/agent/v1/openapi.json'),
+        ];
+        $agentLinks = AgentConnectLinks::forCustomer($customer, $token);
 
         $appleEnabled = filled(config('services.apple_wallet.pass_type_id'));
         $googleEnabled = GoogleLoyaltyPass::canIssue((int) $customer->id);
@@ -76,6 +98,9 @@ final class WalletHubController extends Controller
                 'summary',
                 'design',
                 'qrSvg',
+                'agentTokens',
+                'agentSettings',
+                'agentLinks',
                 'shopName',
                 'cardColor',
                 'visitTarget',
@@ -175,6 +200,79 @@ final class WalletHubController extends Controller
         return redirect()
             ->route('tenant.wallet.hub', ['token' => $token])
             ->with('wallet_success', "تم تحويل النقاط إلى رصيد بقيمة {$credit->amount} {$currencySymbol}!");
+    }
+
+    public function toggleAiAgent(Request $request, string $token): RedirectResponse
+    {
+        $customer = $this->resolveCustomer($token);
+        $enabled = $request->boolean('enabled');
+
+        $customer->forceFill(['allow_ai_agent_booking' => $enabled])->save();
+
+        if (! $enabled) {
+            CustomerAgentToken::query()
+                ->where('customer_id', $customer->getKey())
+                ->whereNull('revoked_at')
+                ->update(['revoked_at' => now()]);
+        }
+
+        return redirect()
+            ->route('tenant.wallet.hub', ['token' => $token])
+            ->with('wallet_success', $enabled
+                ? 'تم تفعيل السماح للمساعد الذكي بالحجز بالنيابة عنك.'
+                : 'تم إيقاف الحجز عبر المساعد الذكي وإلغاء جميع الجلسات النشطة.');
+    }
+
+    public function connectAiAgent(Request $request, string $token, string $platform): RedirectResponse
+    {
+        $customer = $this->resolveCustomer($token);
+        abort_unless(AgentBookingSettings::isEnabled(), 404);
+
+        if (($customer->allow_ai_agent_booking ?? true) === false) {
+            $customer->forceFill(['allow_ai_agent_booking' => true])->save();
+        }
+
+        Auth::guard('customer')->login($customer, true);
+        $request->session()->regenerate();
+
+        $target = AgentConnectLinks::resolveExternalRedirect($platform, $customer);
+        abort_if($target === null, 404);
+
+        return redirect()->away($target);
+    }
+
+    public function createAiAgentToken(Request $request, string $token, AgentBookingAuthService $authService): RedirectResponse
+    {
+        $customer = $this->resolveCustomer($token);
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'min:2', 'max:80'],
+        ]);
+
+        if (($customer->allow_ai_agent_booking ?? true) === false) {
+            $customer->forceFill(['allow_ai_agent_booking' => true])->save();
+        }
+
+        $issued = $authService->createPersonalToken($customer, (string) $validated['name']);
+
+        return redirect()
+            ->route('tenant.wallet.hub', ['token' => $token])
+            ->with('wallet_success', 'تم إنشاء مفتاح المساعد الذكي بنجاح.')
+            ->with('new_ai_agent_token', $issued['plain_token']);
+    }
+
+    public function revokeAiAgentToken(string $token, int $tokenId): RedirectResponse
+    {
+        $customer = $this->resolveCustomer($token);
+
+        CustomerAgentToken::query()
+            ->where('customer_id', $customer->getKey())
+            ->whereKey($tokenId)
+            ->whereNull('revoked_at')
+            ->update(['revoked_at' => now()]);
+
+        return redirect()
+            ->route('tenant.wallet.hub', ['token' => $token])
+            ->with('wallet_success', 'تم إلغاء صلاحية المساعد الذكي المحدد.');
     }
 
     private function resolveCustomer(string $token): Customer

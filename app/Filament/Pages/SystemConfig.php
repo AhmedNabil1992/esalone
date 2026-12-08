@@ -69,9 +69,16 @@ class SystemConfig extends Page
             'sys_wallet_link_auto_login',
             'sys_wallet_link_quick_book',
             'sys_wallet_link_menu',
+            'sys_ai_agent_booking_enabled',
+            'sys_ai_agent_allow_pin',
+            'sys_ai_agent_allow_otp',
+            'sys_ai_agent_allow_oauth',
+            'sys_ai_agent_whatsapp_notify',
         ] as $walletDefaultOnKey) {
             $savedSettings[$walletDefaultOnKey] ??= '1';
         }
+        $savedSettings['sys_ai_agent_default_status'] ??= 'requested';
+        $savedSettings['sys_ai_agent_max_active_bookings'] ??= '3';
         $numericSettings = [
             'round_money_new',
             'round_money_add',
@@ -807,6 +814,80 @@ class SystemConfig extends Page
                                             ->defaultItems(0)
                                             ->visible(fn (Get $get): bool => (bool) $get('sys_google_wallet_nearby_enabled'))
                                             ->columnSpanFull(),
+                                    ]),
+                            ]),
+
+                        // 8. تاب ربط المساعد الذكي (AI Agents)
+                        Tabs\Tab::make('ربط المساعد الذكي (AI Agents)')
+                            ->icon('heroicon-o-sparkles')
+                            ->schema([
+                                Section::make('حجوزات العملاء عبر المساعدات الذكية (ChatGPT / Claude / Gemini / WhatsApp)')
+                                    ->description('اسمح لعملائك بأن يحجزوا مواعيدهم أو يستعلموا عنها عبر أي AI Agent بالنيابة عنهم مع حماية كاملة لرصيدهم وبياناتهم.')
+                                    ->schema([
+                                        Grid::make(3)->schema([
+                                            Toggle::make('sys_ai_agent_booking_enabled')
+                                                ->label('تفعيل الحجز عبر المساعدات الذكية')
+                                                ->default(true)
+                                                ->live(),
+                                            Toggle::make('sys_ai_agent_whatsapp_notify')
+                                                ->label('إرسال إشعار واتساب فوري عند الحجز')
+                                                ->default(true),
+                                            Select::make('sys_ai_agent_default_status')
+                                                ->label('حالة الحجز القادم من المساعد')
+                                                ->options([
+                                                    'requested' => 'طلب حجز جديد (بانتظار التأكيد)',
+                                                    'confirmed' => 'مؤكد تلقائياً',
+                                                ])
+                                                ->default('requested')
+                                                ->required(),
+                                        ]),
+                                        Grid::make(4)->schema([
+                                            Toggle::make('sys_ai_agent_allow_pin')
+                                                ->label('الدخول برقم الهاتف + PIN')
+                                                ->default(true),
+                                            Toggle::make('sys_ai_agent_allow_otp')
+                                                ->label('التأكيد بكود واتساب (OTP)')
+                                                ->default(true),
+                                            Toggle::make('sys_ai_agent_allow_oauth')
+                                                ->label('الربط الدائم عبر OAuth / MCP')
+                                                ->default(true),
+                                            TextInput::make('sys_ai_agent_max_active_bookings')
+                                                ->label('أقصى حجوزات نشطة للعميل')
+                                                ->integer()
+                                                ->minValue(1)
+                                                ->maxValue(20)
+                                                ->default(3),
+                                        ]),
+                                    ]),
+
+                                Section::make('روابط الربط القياسية للمساعدات الذكية')
+                                    ->schema([
+                                        Grid::make(2)->schema([
+                                            Placeholder::make('ai_public_connect_page')
+                                                ->label('صفحة الربط السريع للعملاء (مناسبة للـ QR في الصالون)')
+                                                ->content(fn (): string => url('/ai-booking')),
+                                            Placeholder::make('ai_mcp_endpoint')
+                                                ->label('رابط MCP Server')
+                                                ->content(fn (): string => url('/mcp/booking')),
+                                            Placeholder::make('ai_openapi_endpoint')
+                                                ->label('رابط OpenAPI Spec (ChatGPT Actions)')
+                                                ->content(fn (): string => url('/api/agent/v1/openapi.json')),
+                                            Placeholder::make('ai_llms_endpoint')
+                                                ->label('ملف الاكتشاف (/llms.txt)')
+                                                ->content(fn (): string => url('/llms.txt')),
+                                        ]),
+                                        Grid::make(2)->schema([
+                                            TextInput::make('sys_ai_agent_chatgpt_url')
+                                                ->label('رابط Custom GPT الخاص بالصالون (اختياري)')
+                                                ->url()
+                                                ->placeholder('https://chatgpt.com/g/g-...')
+                                                ->helperText('إذا تركته فارغاً، سيفتح زر ChatGPT محادثة جاهزة تلقائياً.'),
+                                            TextInput::make('sys_ai_agent_gemini_url')
+                                                ->label('رابط Gemini Gem الخاص بالصالون (اختياري)')
+                                                ->url()
+                                                ->placeholder('https://gemini.google.com/gem/...')
+                                                ->helperText('إذا تركته فارغاً، سيفتح زر Gemini مع نسخ تلقائي لرسالة الحجز.'),
+                                        ]),
                                     ]),
                             ]),
                     ]),
