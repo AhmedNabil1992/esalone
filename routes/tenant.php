@@ -56,8 +56,10 @@ Route::middleware([
     EnsureTenantIsActive::class,
     'throttle:60,1',
 ])->group(function (): void {
-    Mcp::web('/mcp/booking', SalonBookingMcpServer::class)
-        ->withoutMiddleware(PreventRequestForgery::class);
+    if (class_exists(Mcp::class)) {
+        Mcp::web('/mcp/booking', SalonBookingMcpServer::class)
+            ->withoutMiddleware(PreventRequestForgery::class);
+    }
 
     Route::get('/llms.txt', [AgentBookingApiController::class, 'llmsTxt'])
         ->name('tenant.agent.llms');
