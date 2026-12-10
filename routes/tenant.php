@@ -131,6 +131,9 @@ Route::middleware([
     Route::get('/bookings/create', [PublicBookingController::class, 'create'])
         ->name('tenant.bookings.create');
 
+    Route::middleware('throttle:60,1')->get('/bookings/availability', [PublicBookingController::class, 'availability'])
+        ->name('tenant.bookings.availability');
+
     Route::middleware('throttle:5,1')->post('/bookings', [PublicBookingController::class, 'store'])
         ->name('tenant.bookings.store');
 

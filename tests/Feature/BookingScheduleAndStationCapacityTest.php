@@ -6,8 +6,10 @@ namespace Tests\Feature;
 
 use App\Actions\Tenant\CreatePublicAppointmentRequestAction;
 use App\Actions\Tenant\SaveAppointmentAction;
+use App\Actions\Tenant\SaveSalonPackageAction;
 use App\Actions\Tenant\SaveSalonServiceAction;
 use App\Models\Tenant;
+use App\Models\Tenant\Appointment;
 use App\Models\Tenant\Branch;
 use App\Models\Tenant\Customer;
 use App\Models\Tenant\SalonStation;
@@ -18,12 +20,15 @@ use App\Services\Tenant\AgentBooking\AgentBookingService;
 use App\Tenancy\TenantBackgroundsProvider;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
+use Stancl\Tenancy\Middleware\PreventAccessFromCentralDomains;
 use Tests\TestCase;
 
 final class BookingScheduleAndStationCapacityTest extends TestCase
@@ -524,5 +529,198 @@ final class BookingScheduleAndStationCapacityTest extends TestCase
         self::assertStringStartsWith('url("', $image->image);
         self::assertStringEndsWith('")', $image->image);
         self::assertStringContainsString('images/backgrounds/default.png', $image->image);
+    }
+
+    public function test_public_and_wallet_bookings_support_package_pricing_auto_staff_station_and_dynamic_currency(): void
+    {
+        $this->bootIsolatedTenant('esalone-public-pkg-flow');
+
+        $tomorrow = CarbonImmutable::now('Asia/Riyadh')->addDay();
+        $branch = Branch::query()->create([
+            'name' => 'فرع العليا',
+            'code' => 'BR-OL',
+            'is_active' => true,
+        ]);
+        $this->actingAsOwner($branch);
+
+        $staff = StaffMember::query()->create([
+            'branch_id' => $branch->getKey(),
+            'name' => 'أحمد الحلاق',
+            'is_active' => true,
+        ]);
+
+        $station = SalonStation::query()->create([
+            'branch_id' => $branch->getKey(),
+            'name' => 'كرسي VIP 1',
+            'code' => 'VIP-01',
+            'station_type' => 'barber_chair',
+            'status' => 'available',
+            'is_active' => true,
+        ]);
+
+        $haircut = app(SaveSalonServiceAction::class)->execute([
+            'branch_id' => $branch->getKey(),
+            'name' => 'حلاقة شعر',
+            'category' => 'حلاقة',
+            'required_station_type' => 'barber_chair',
+            'duration_minutes' => 30,
+            'price' => 80,
+            'is_active' => true,
+        ]);
+        $beard = app(SaveSalonServiceAction::class)->execute([
+            'branch_id' => $branch->getKey(),
+            'name' => 'تهذيب لحية',
+            'category' => 'حلاقة',
+            'required_station_type' => 'barber_chair',
+            'duration_minutes' => 30,
+            'price' => 70,
+            'is_active' => true,
+        ]);
+
+        $groomPackage = app(SaveSalonPackageAction::class)->execute([
+            'branch_id' => $branch->getKey(),
+            'name' => 'باكدج العريس',
+            'category' => 'باكدجات',
+            'price' => 120,
+            'duration_minutes' => 60,
+            'is_active' => true,
+            'package_services' => [
+                ['salon_service_id' => $haircut->getKey(), 'quantity' => 1],
+                ['salon_service_id' => $beard->getKey(), 'quantity' => 1],
+            ],
+        ]);
+
+        $customer = Customer::query()->create([
+            'name' => 'سلمان الدوسري',
+            'phone' => '0552223344',
+            'password' => '1234',
+            'is_active' => true,
+        ]);
+        $walletToken = $customer->ensureWalletToken();
+
+        $this->withoutMiddleware([
+            InitializeTenancyByDomain::class,
+            PreventAccessFromCentralDomains::class,
+            PreventRequestForgery::class,
+        ]);
+
+        // 1. Public booking with package_ids and omitted staff_member_id
+        $storeResp = $this->post('/bookings', [
+            'branch_id' => $branch->getKey(),
+            'staff_member_id' => '',
+            'package_ids' => [$groomPackage->getKey()],
+            'start_at' => $tomorrow->toDateString().'T14:00',
+            'contact_name' => 'عميل زائر',
+            'contact_phone' => '0558889900',
+        ]);
+        $storeResp->assertRedirect();
+        $confirmUrl = (string) $storeResp->headers->get('Location');
+
+        $publicAppt = Appointment::query()->latest('id')->firstOrFail();
+        self::assertSame(120.0, (float) $publicAppt->total_price);
+        self::assertSame((int) $staff->getKey(), (int) $publicAppt->staff_member_id);
+        self::assertSame((int) $station->getKey(), (int) $publicAppt->salon_station_id);
+        self::assertSame((int) $groomPackage->getKey(), (int) $publicAppt->items()->firstOrFail()->salon_package_id);
+
+        // Confirmation page shows SAR currency (not ج.م) and assigned station name
+        $this->get($confirmUrl)
+            ->assertOk()
+            ->assertSee('120.00 ر.س')
+            ->assertSee('كرسي VIP 1')
+            ->assertSee('باكدج العريس')
+            ->assertDontSee('ج.م');
+
+        // 2. Wallet Quick Booking with package_ids and omitted staff_member_id
+        $this->post('/wallet/'.$walletToken.'/book', [
+            'branch_id' => $branch->getKey(),
+            'staff_member_id' => '',
+            'package_ids' => [$groomPackage->getKey()],
+            'start_at' => $tomorrow->toDateString().'T16:00',
+        ])->assertRedirect('/wallet/'.$walletToken);
+
+        $walletAppt = Appointment::query()->where('customer_id', $customer->getKey())->latest('id')->firstOrFail();
+        self::assertSame(120.0, (float) $walletAppt->total_price);
+        self::assertSame((int) $staff->getKey(), (int) $walletAppt->staff_member_id);
+        self::assertSame((int) $station->getKey(), (int) $walletAppt->salon_station_id);
+    }
+
+    public function test_public_live_availability_endpoint_and_booking_form_work_even_when_ai_agent_is_disabled(): void
+    {
+        $this->bootIsolatedTenant('esalone-public-avail');
+
+        SystemConfig::set('sys_ai_agent_booking_enabled', '0');
+
+        $tomorrow = CarbonImmutable::now('Asia/Riyadh')->addDay();
+        $branch = Branch::query()->where('code', 'MAIN')->first()
+            ?? Branch::query()->create(['name' => 'فرع التحلية', 'code' => 'BR-TH', 'is_active' => true]);
+        $branch->forceFill([
+            'is_active' => true,
+            'weekly_schedule' => [
+                ['day_of_week' => $tomorrow->dayOfWeek, 'opens_at' => '11:00', 'closes_at' => '15:00'],
+            ],
+        ])->save();
+
+        StaffMember::query()->create([
+            'branch_id' => $branch->getKey(),
+            'name' => 'ماجد',
+            'is_active' => true,
+        ]);
+
+        SalonStation::query()->create([
+            'branch_id' => $branch->getKey(),
+            'name' => 'كرسي 1',
+            'code' => 'CH-1',
+            'station_type' => 'barber_chair',
+            'status' => 'available',
+            'is_active' => true,
+        ]);
+
+        $haircut = app(SaveSalonServiceAction::class)->execute([
+            'branch_id' => $branch->getKey(),
+            'name' => 'قص شعر',
+            'category' => 'حلاقة',
+            'required_station_type' => 'barber_chair',
+            'duration_minutes' => 30,
+            'price' => 60,
+            'is_active' => true,
+        ]);
+
+        $groomPackage = app(SaveSalonPackageAction::class)->execute([
+            'branch_id' => $branch->getKey(),
+            'name' => 'باكدج الأناقة',
+            'category' => 'باكدجات',
+            'price' => 50,
+            'duration_minutes' => 30,
+            'is_active' => true,
+            'package_services' => [
+                ['salon_service_id' => $haircut->getKey(), 'quantity' => 1],
+            ],
+        ]);
+
+        $this->withoutMiddleware([
+            InitializeTenancyByDomain::class,
+            PreventAccessFromCentralDomains::class,
+            PreventRequestForgery::class,
+        ]);
+
+        // Public form renders SAR, packages, and optional auto-assign staff even when AI agent is disabled
+        $this->get('/bookings/create')
+            ->assertOk()
+            ->assertSee('ر.س')
+            ->assertSee('باكدج الأناقة')
+            ->assertSee('أي موظف متاح')
+            ->assertDontSee('ج.م');
+
+        // Public live availability endpoint works regardless of AI agent setting and obeys branch hours (11:00-15:00)
+        $availResp = $this->getJson('/bookings/availability?'.http_build_query([
+            'branch_id' => $branch->getKey(),
+            'date' => $tomorrow->toDateString(),
+            'package_ids' => [$groomPackage->getKey()],
+        ]))->assertOk();
+
+        $starts = array_column((array) $availResp->json('slots'), 'start_at');
+        self::assertContains($tomorrow->toDateString().' 11:00', $starts);
+        self::assertNotContains($tomorrow->toDateString().' 10:00', $starts);
+        self::assertNotContains($tomorrow->toDateString().' 16:00', $starts);
     }
 }

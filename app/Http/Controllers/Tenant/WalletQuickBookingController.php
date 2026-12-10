@@ -86,19 +86,17 @@ final class WalletQuickBookingController extends Controller
             ?? $branches->first())?->id;
 
         $preselectedServiceIds = [];
+        $preselectedPackageIds = [];
         if ($requestedPackage && (int) $requestedPackage->branch_id === (int) $selectedBranchId) {
-            $preselectedServiceIds = $requestedPackage->packageServices
-                ->pluck('salon_service_id')
-                ->map(fn ($id): int => (int) $id)
-                ->unique()
-                ->values()
-                ->all();
+            $preselectedPackageIds = [(int) $requestedPackage->id];
         } elseif ($requestedOffer && (int) $requestedOffer->branch_id === (int) $selectedBranchId) {
             $preselectedServiceIds = array_values(array_unique(array_filter([
                 ...array_map('intval', $requestedOffer->salon_service_ids ?? []),
                 $requestedOffer->reward_salon_service_id ? (int) $requestedOffer->reward_salon_service_id : 0,
             ])));
         }
+
+        $availabilityUrl = route('tenant.bookings.availability', absolute: false);
 
         return response()
             ->view('tenant.wallet.book', compact(
@@ -115,6 +113,8 @@ final class WalletQuickBookingController extends Controller
                 'salonPackages',
                 'selectedBranchId',
                 'preselectedServiceIds',
+                'preselectedPackageIds',
+                'availabilityUrl',
             ))
             ->header('Cache-Control', 'private, no-store');
     }
@@ -127,6 +127,7 @@ final class WalletQuickBookingController extends Controller
             'branch_id',
             'staff_member_id',
             'service_ids',
+            'package_ids',
             'start_at',
             'notes',
         ]);

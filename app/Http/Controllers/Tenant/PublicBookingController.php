@@ -14,10 +14,15 @@ use App\Models\Tenant\SalonService;
 use App\Models\Tenant\StaffMember;
 use App\Models\Tenant\SystemConfig;
 use App\Scopes\BranchScope;
+use App\Services\Tenant\AgentBooking\AgentBookingService;
+use App\Services\Tenant\GoogleWalletDesign;
 use App\Support\Tenant\TenantClock;
+use App\Support\Tenant\TenantLocale;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\View\View;
 
 class PublicBookingController extends Controller
@@ -60,28 +65,29 @@ class PublicBookingController extends Controller
                 ->values();
         }
 
-        $requestedOffer = $offers->firstWhere('id', $request->integer('offer_id'));
-        $requestedService = $services->firstWhere('id', $request->integer('service_id'));
-        $requestedPackage = $request->integer('package_id') > 0 && SalonPackage::tableExists()
+        $salonPackages = SalonPackage::tableExists() && $branchIds !== []
             ? SalonPackage::query()
                 ->withoutGlobalScope(BranchScope::class)
                 ->whereIn('branch_id', $branchIds)
                 ->where('is_active', true)
-                ->with('packageServices')
-                ->find($request->integer('package_id'))
+                ->with('packageServices.salonService')
+                ->orderBy('name')
+                ->get()
+            : collect();
+
+        $requestedOffer = $offers->firstWhere('id', $request->integer('offer_id'));
+        $requestedService = $services->firstWhere('id', $request->integer('service_id'));
+        $requestedPackage = $request->integer('package_id') > 0
+            ? $salonPackages->firstWhere('id', $request->integer('package_id'))
             : null;
         $requestedBranchId = $request->integer('branch_id') ?: $requestedOffer?->branch_id ?: $requestedPackage?->branch_id ?: $requestedService?->branch_id;
         $selectedBranch = $branches->firstWhere('id', $requestedBranchId) ?? $branches->first();
         $selectedBranchId = $selectedBranch?->id;
 
         $preselectedServiceIds = [];
+        $preselectedPackageIds = [];
         if ($requestedPackage && (int) $requestedPackage->branch_id === (int) $selectedBranchId) {
-            $preselectedServiceIds = $requestedPackage->packageServices
-                ->pluck('salon_service_id')
-                ->map(fn ($id): int => (int) $id)
-                ->unique()
-                ->values()
-                ->all();
+            $preselectedPackageIds = [(int) $requestedPackage->id];
         } elseif ($requestedOffer && (int) $requestedOffer->branch_id === (int) $selectedBranchId) {
             $preselectedServiceIds = array_values(array_unique(array_filter([
                 ...array_map('intval', $requestedOffer->salon_service_ids ?? []),
@@ -96,11 +102,37 @@ class PublicBookingController extends Controller
             'services' => $services,
             'staffMembers' => $staffMembers,
             'offers' => $offers,
+            'salonPackages' => $salonPackages,
             'selectedBranchId' => $selectedBranchId,
             'preselectedServiceIds' => $preselectedServiceIds,
+            'preselectedPackageIds' => $preselectedPackageIds,
+            'design' => GoogleWalletDesign::resolveConfig(),
+            'currencySymbol' => TenantLocale::currencySymbol(),
+            'availabilityUrl' => route('tenant.bookings.availability', absolute: false),
             'timeZone' => (string) SystemConfig::get('sys_system_time_zone', 'Africa/Cairo'),
             'shopName' => (string) SystemConfig::get('sys_shop_name', 'الصالون'),
         ]);
+    }
+
+    public function availability(Request $request, AgentBookingService $bookingService): JsonResponse
+    {
+        $validated = Validator::make($request->all(), [
+            'branch_id' => ['required', 'integer'],
+            'date' => ['required', 'date_format:Y-m-d'],
+            'service_ids' => ['nullable', 'array'],
+            'service_ids.*' => ['integer'],
+            'package_ids' => ['nullable', 'array'],
+            'package_ids.*' => ['integer'],
+            'staff_member_id' => ['nullable', 'integer'],
+        ])->validate();
+
+        return response()->json($bookingService->checkAvailability(
+            branchId: (int) $validated['branch_id'],
+            date: (string) $validated['date'],
+            serviceIds: array_values(array_map('intval', (array) ($validated['service_ids'] ?? []))),
+            packageIds: array_values(array_map('intval', (array) ($validated['package_ids'] ?? []))),
+            staffMemberId: ! empty($validated['staff_member_id']) ? (int) $validated['staff_member_id'] : null,
+        ));
     }
 
     public function store(Request $request, CreatePublicAppointmentRequestAction $action): RedirectResponse
@@ -109,6 +141,7 @@ class PublicBookingController extends Controller
             'branch_id',
             'staff_member_id',
             'service_ids',
+            'package_ids',
             'start_at',
             'contact_name',
             'contact_phone',
@@ -122,14 +155,22 @@ class PublicBookingController extends Controller
 
     public function confirmation(string $token): View
     {
+        $connection = tenancy()->initialized ? 'tenant' : config('database.default');
+        $relations = ['branch', 'staffMember', 'items'];
+        if (Schema::connection($connection)->hasTable('salon_stations')) {
+            $relations[] = 'salonStation';
+        }
+
         $appointment = Appointment::query()
             ->withoutGlobalScope(BranchScope::class)
-            ->with(['branch', 'staffMember', 'items'])
+            ->with($relations)
             ->where('public_booking_token_hash', hash('sha256', $token))
             ->firstOrFail();
 
         return view('tenant.bookings.confirmation', [
             'appointment' => $appointment,
+            'design' => GoogleWalletDesign::resolveConfig(),
+            'currencySymbol' => TenantLocale::currencySymbol(),
             'timeZone' => (string) SystemConfig::get('sys_system_time_zone', 'Africa/Cairo'),
             'shopName' => (string) SystemConfig::get('sys_shop_name', 'الصالون'),
             'token' => $token,
