@@ -121,6 +121,30 @@ final class WeeklySchedule
         ];
     }
 
+    /**
+     * @param  array<int, array<string, mixed>>|null  $schedule
+     */
+    public static function formatSummary(?array $schedule, string $emptyLabel = 'غير محدد'): string
+    {
+        $slots = $schedule ?? [];
+        if ($slots === []) {
+            return $emptyLabel;
+        }
+
+        $days = self::dayOptions();
+        $formatted = [];
+
+        foreach ($slots as $slot) {
+            $opensAt = is_string($slot['opens_at'] ?? null) ? $slot['opens_at'] : '';
+            $closesAt = is_string($slot['closes_at'] ?? null) ? $slot['closes_at'] : '';
+            $dayName = $days[(int) ($slot['day_of_week'] ?? -1)] ?? '—';
+
+            $formatted[] = sprintf('%s %s–%s', $dayName, $opensAt, $closesAt);
+        }
+
+        return implode('، ', $formatted);
+    }
+
     public static function repeater(
         string $name = 'weekly_schedule',
         string $label = 'فترات العمل',

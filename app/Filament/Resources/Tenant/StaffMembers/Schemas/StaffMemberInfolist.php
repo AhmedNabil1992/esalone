@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources\Tenant\StaffMembers\Schemas;
 
+use App\Models\Tenant\StaffMember;
+use App\Support\Tenant\WeeklySchedule;
 use Filament\Infolists\Components\IconEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Schema;
@@ -28,30 +30,7 @@ class StaffMemberInfolist
                     ->suffix('%'),
                 TextEntry::make('weekly_schedule')
                     ->label('الدوام الأسبوعي')
-                    ->formatStateUsing(function (?array $state): string {
-                        if (! $state) {
-                            return 'غير محدد';
-                        }
-
-                        $days = [
-                            'الأحد',
-                            'الاثنين',
-                            'الثلاثاء',
-                            'الأربعاء',
-                            'الخميس',
-                            'الجمعة',
-                            'السبت',
-                        ];
-
-                        return collect($state)
-                            ->map(fn (array $slot): string => sprintf(
-                                '%s %s–%s',
-                                $days[(int) $slot['day_of_week']] ?? '—',
-                                $slot['opens_at'] ?? '',
-                                $slot['closes_at'] ?? '',
-                            ))
-                            ->implode('، ');
-                    })
+                    ->state(fn (StaffMember $record): string => WeeklySchedule::formatSummary($record->weekly_schedule))
                     ->columnSpanFull(),
                 IconEntry::make('is_active')
                     ->label('يستقبل الحجوزات')

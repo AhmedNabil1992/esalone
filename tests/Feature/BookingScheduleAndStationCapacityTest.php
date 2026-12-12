@@ -8,6 +8,10 @@ use App\Actions\Tenant\CreatePublicAppointmentRequestAction;
 use App\Actions\Tenant\SaveAppointmentAction;
 use App\Actions\Tenant\SaveSalonPackageAction;
 use App\Actions\Tenant\SaveSalonServiceAction;
+use App\Filament\Resources\Tenant\Branches\Schemas\BranchForm;
+use App\Filament\Resources\Tenant\SalonStations\Schemas\SalonStationForm;
+use App\Filament\Resources\Tenant\StaffMembers\Schemas\StaffMemberForm;
+use App\Filament\Resources\Tenant\StaffMembers\Schemas\StaffMemberInfolist;
 use App\Models\Tenant;
 use App\Models\Tenant\Appointment;
 use App\Models\Tenant\Branch;
@@ -17,8 +21,11 @@ use App\Models\Tenant\StaffMember;
 use App\Models\Tenant\SystemConfig;
 use App\Models\Tenant\User;
 use App\Services\Tenant\AgentBooking\AgentBookingService;
+use App\Support\Tenant\WeeklySchedule;
 use App\Tenancy\TenantBackgroundsProvider;
 use Carbon\CarbonImmutable;
+use Filament\Infolists\Components\TextEntry;
+use Filament\Schemas\Schema as FilamentSchema;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Artisan;
@@ -722,5 +729,38 @@ final class BookingScheduleAndStationCapacityTest extends TestCase
         self::assertContains($tomorrow->toDateString().' 11:00', $starts);
         self::assertNotContains($tomorrow->toDateString().' 10:00', $starts);
         self::assertNotContains($tomorrow->toDateString().' 16:00', $starts);
+    }
+
+    public function test_filament_staff_branch_and_station_forms_build_without_missing_schema_classes(): void
+    {
+        $this->bootIsolatedTenant('esalone-filament-schemas');
+
+        $staffSchema = StaffMemberForm::configure(FilamentSchema::make());
+        $branchSchema = BranchForm::configure(FilamentSchema::make());
+        $stationSchema = SalonStationForm::configure(FilamentSchema::make());
+
+        self::assertNotEmpty($staffSchema->getComponents(withHidden: true));
+        self::assertNotEmpty($branchSchema->getComponents(withHidden: true));
+        self::assertNotEmpty($stationSchema->getComponents(withHidden: true));
+
+        $branch = Branch::query()->create(['name' => 'فرع العرض', 'code' => 'BR-VW', 'is_active' => true]);
+        $staffMember = StaffMember::query()->create([
+            'branch_id' => $branch->getKey(),
+            'name' => 'كريم',
+            'is_active' => true,
+            'weekly_schedule' => [
+                ['day_of_week' => 0, 'opens_at' => '09:00', 'closes_at' => '17:00'],
+                ['day_of_week' => 1, 'opens_at' => '12:00', 'closes_at' => '20:00'],
+            ],
+        ]);
+
+        $infolist = StaffMemberInfolist::configure(FilamentSchema::make()->record($staffMember));
+        $scheduleEntry = collect($infolist->getComponents(withHidden: true))
+            ->first(fn ($component): bool => $component instanceof TextEntry && $component->getName() === 'weekly_schedule');
+
+        self::assertInstanceOf(TextEntry::class, $scheduleEntry);
+        $formatted = $scheduleEntry->formatState($scheduleEntry->getState());
+        self::assertSame('الأحد 09:00–17:00، الاثنين 12:00–20:00', $formatted);
+        self::assertSame('غير محدد', WeeklySchedule::formatSummary([]));
     }
 }
