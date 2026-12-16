@@ -17,13 +17,21 @@ class CustomRegister extends BaseRegister
     {
         return $schema
             ->components([
-                $this->getNameFormComponent()
-                    ->label('اسم المستخدم')
-                    ->placeholder('أدخل اسمك'),
+                $this->getNameFormComponent(),
                 $this->getPhoneFormComponent(),
                 $this->getPinFormComponent(),
                 $this->getPinConfirmationFormComponent(),
             ]);
+    }
+
+    protected function getNameFormComponent(): Component
+    {
+        return TextInput::make('name')
+            ->label('اسم المستخدم')
+            ->placeholder('أدخل اسمك')
+            ->required()
+            ->maxLength(255)
+            ->autofocus();
     }
 
     protected function getPhoneFormComponent(): Component

@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class CatalogItem extends Model
 {
+    /** @use HasFactory<CatalogItemFactory> */
     use HasFactory;
 
     protected $fillable = [
@@ -46,26 +47,41 @@ class CatalogItem extends Model
         return CatalogItemFactory::new();
     }
 
+    /**
+     * @return BelongsTo<InventoryGroup, $this>
+     */
     public function inventoryGroup(): BelongsTo
     {
         return $this->belongsTo(InventoryGroup::class, 'inventory_group_id');
     }
 
+    /**
+     * @return HasOne<SalonService, $this>
+     */
     public function salonService(): HasOne
     {
         return $this->hasOne(SalonService::class);
     }
 
+    /**
+     * @return HasMany<ProductComponent, $this>
+     */
     public function components(): HasMany
     {
         return $this->hasMany(ProductComponent::class, 'product_id');
     }
 
+    /**
+     * @return HasMany<ProductComponent, $this>
+     */
     public function usedInProducts(): HasMany
     {
         return $this->hasMany(ProductComponent::class, 'component_id');
     }
 
+    /**
+     * @return HasMany<CatalogItemBranchPrice, $this>
+     */
     public function branchPrices(): HasMany
     {
         return $this->hasMany(CatalogItemBranchPrice::class, 'catalog_item_id');
@@ -92,7 +108,7 @@ class CatalogItem extends Model
                 }
 
                 $branchPrice = $branchPriceRecord->{$priceColumn} ?? $branchPriceRecord->sale_price;
-                if ($branchPrice !== null && (float) $branchPrice > 0) {
+                if ((float) $branchPrice > 0) {
                     return (float) $branchPrice;
                 }
             }

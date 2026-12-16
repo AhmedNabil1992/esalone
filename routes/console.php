@@ -10,19 +10,23 @@ Artisan::command('inspire', function () {
 
 Schedule::command('tenants:run tenants:send-booking-alerts')
     ->everyMinute()
+    ->timezone('UTC')
     ->runInBackground()
     ->withoutOverlapping(5);
 
 Schedule::command('tenants:run tenants:send-appointment-reminders')
     ->everyMinute()
+    ->timezone('UTC')
     ->runInBackground()
     ->withoutOverlapping(5);
 
 Schedule::command('tenants:run tenants:send-session-expiry-alerts')
     ->everyMinute()
+    ->timezone('UTC')
     ->runInBackground()
     ->withoutOverlapping(5);
 
 Schedule::command('tenants:cleanup-expired')
     ->dailyAt('03:00')
-    ->withoutOverlapping();
+    ->timezone('UTC')
+    ->withoutOverlapping(60);

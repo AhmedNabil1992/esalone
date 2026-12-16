@@ -1,6 +1,7 @@
 <?php
 
-use Illuminate\Support\Facades\DB;
+use App\Http\Controllers\FallbackNotFoundController;
+use App\Http\Controllers\HealthCheckController;
 use Illuminate\Support\Facades\Route;
 
 foreach (config('tenancy.central_domains', []) as $centralDomain) {
@@ -15,26 +16,9 @@ foreach (config('tenancy.central_domains', []) as $centralDomain) {
             $landingRoute->name('home');
         }
 
-        Route::fallback(function () {
-            abort(404);
-        });
+        Route::fallback(FallbackNotFoundController::class);
     });
 }
 
 // Health check يصلح للمراقبة الخارجية
-Route::get('/health', function () {
-    $dbStatus = 'ok';
-
-    try {
-        DB::connection()->getPdo();
-    } catch (Throwable $e) {
-        $dbStatus = 'error';
-    }
-
-    $status = [
-        'app' => 'ok',
-        'db' => $dbStatus,
-    ];
-
-    return response()->json($status, $dbStatus === 'ok' ? 200 : 500);
-})->name('health');
+Route::get('/health', HealthCheckController::class)->name('health');

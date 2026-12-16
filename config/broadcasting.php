@@ -41,6 +41,12 @@ return [
                 'scheme' => env('REVERB_INTERNAL_SCHEME', 'http'),
                 'useTLS' => env('REVERB_INTERNAL_SCHEME', 'http') === 'https',
             ],
+            'client' => [
+                'key' => env('VITE_REVERB_APP_KEY') ?: env('REVERB_APP_KEY', ''),
+                'host' => env('VITE_REVERB_HOST') ?: env('REVERB_HOST', '127.0.0.1'),
+                'port' => (int) (env('VITE_REVERB_PORT') ?: env('REVERB_PORT', 8080)),
+                'scheme' => env('VITE_REVERB_SCHEME') ?: env('REVERB_SCHEME', 'http'),
+            ],
             'client_options' => [
                 // Guzzle client options: https://docs.guzzlephp.org/en/stable/request-options.html
             ],

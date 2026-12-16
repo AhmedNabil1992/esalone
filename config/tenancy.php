@@ -36,6 +36,8 @@ return [
         ...array_map('trim', explode(',', (string) env('TENANCY_CENTRAL_DOMAINS', ''))),
     ]))),
 
+    'allowed_domain_suffix' => ($suffix = strtolower(trim((string) env('TENANCY_ALLOWED_DOMAIN_SUFFIX', ''), " \t\n\r\0\x0B."))) !== '' ? $suffix : null,
+
     /**
      * Tenancy bootstrappers are executed when tenancy is initialized.
      * Their responsibility is making Laravel features tenant-aware.

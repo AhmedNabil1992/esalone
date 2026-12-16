@@ -4,6 +4,7 @@ namespace App\Providers\Filament;
 
 use App\Filament\Customer\Pages\Auth\CustomLogin;
 use App\Filament\Customer\Pages\Auth\CustomRegister;
+use App\Http\Middleware\EnsureTenantIsActive;
 use App\Http\Middleware\SetTenantTimezone;
 use App\Models\Tenant\SystemConfig as Setting;
 use Filament\Http\Middleware\Authenticate;
@@ -21,6 +22,7 @@ use Filament\View\PanelsRenderHook;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\HtmlString;
@@ -80,6 +82,7 @@ class CustomerPanelProvider extends PanelProvider
             ->middleware([
                 InitializeTenancyByDomain::class,
                 PreventAccessFromCentralDomains::class,
+                EnsureTenantIsActive::class,
                 SetTenantTimezone::class,
                 EncryptCookies::class,
                 AddQueuedCookiesToResponse::class,
@@ -87,6 +90,7 @@ class CustomerPanelProvider extends PanelProvider
                 AuthenticateSession::class,
                 ShareErrorsFromSession::class,
                 PreventRequestForgery::class,
+                SubstituteBindings::class,
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
             ])

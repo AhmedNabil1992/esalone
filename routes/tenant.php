@@ -6,6 +6,7 @@ use App\Http\Controllers\Tenant\AgentBookingApiController;
 use App\Http\Controllers\Tenant\AgentOAuthController;
 use App\Http\Controllers\Tenant\AppleWalletPassController;
 use App\Http\Controllers\Tenant\AppleWalletUpdateController;
+use App\Http\Controllers\Tenant\CustomerWalletAlertsController;
 use App\Http\Controllers\Tenant\GoogleWalletPassController;
 use App\Http\Controllers\Tenant\ImpersonateUserController;
 use App\Http\Controllers\Tenant\LandingPageController;
@@ -22,11 +23,8 @@ use App\Http\Controllers\Tenant\WalletQuickBookingController;
 use App\Http\Controllers\Tenant\WalletVisitArtworkController;
 use App\Http\Middleware\EnsureTenantIsActive;
 use App\Mcp\Servers\SalonBookingMcpServer;
-use App\Models\Tenant\Customer;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Broadcast;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Laravel\Mcp\Facades\Mcp;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
@@ -203,23 +201,9 @@ Route::middleware([
     Route::get('/customer/wallet/google', [GoogleWalletPassController::class, 'fromCustomer'])
         ->middleware('throttle:10,1')->name('tenant.customer.wallet.google');
 
-    Route::post('/customer/wallet/alerts', function (Request $request) {
-        $customer = auth()->guard('customer')->user();
-        abort_unless($customer instanceof Customer && $customer->is_active, 403);
-        $request->validate([
-            'enabled' => ['required', 'boolean'],
-            'provider' => ['required', 'in:apple,google'],
-            'return_to' => ['nullable', 'in:dashboard'],
-        ]);
-        DB::connection('tenant')->table('wallet_passes')
-            ->where('customer_id', $customer->id)->where('provider', $request->input('provider'))
-            ->update(['offer_alerts' => $request->boolean('enabled'), 'updated_at' => now()]);
-
-        return redirect()->to(route(
-            $request->input('return_to') === 'dashboard' ? 'filament.customer.pages.dashboard' : 'tenant.landing',
-            absolute: false,
-        ));
-    })->middleware('throttle:10,1')->name('tenant.customer.wallet.alerts');
+    Route::post('/customer/wallet/alerts', CustomerWalletAlertsController::class)
+        ->middleware('throttle:10,1')
+        ->name('tenant.customer.wallet.alerts');
 
     Route::get('/customer/wallet/apple', [AppleWalletPassController::class, 'fromCustomer'])
         ->middleware('throttle:10,1')->name('tenant.customer.wallet.apple');
@@ -235,7 +219,7 @@ Route::middleware([
             Route::get('/devices/{device}/registrations/{type}', [AppleWalletUpdateController::class, 'changes']);
             Route::get('/passes/{type}/{serial}', [AppleWalletUpdateController::class, 'download'])
                 ->where('serial', '[a-f0-9]{64}');
-            Route::post('/log', fn () => response()->noContent());
+            Route::post('/log', [AppleWalletUpdateController::class, 'log']);
         });
 
     Route::get('/invoice/view/{invoice}/{token}', PublicInvoiceController::class)

@@ -65,6 +65,11 @@ final class AppleWalletUpdateController
         return $issuer->download((int) $pass->customer_id, $serial, $loyalty);
     }
 
+    public function log(): Response
+    {
+        return response()->noContent();
+    }
+
     private function authorizedPass(Request $request, string $type, string $serial): stdClass
     {
         $this->checkType($type);

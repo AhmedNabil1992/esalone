@@ -6,6 +6,7 @@ use App\Actions\Tenant\RedeemCustomerPointsAction;
 use App\Models\Tenant\Customer;
 use App\Models\Tenant\SystemConfig;
 use App\Support\QrSvg;
+use App\Support\Tenant\TenantLocale;
 use App\Support\Tenant\WhatsAppPhoneNumber;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -157,7 +158,7 @@ class CustomersTable
 
                             return 'https://wa.me/'.$phone.'?text='.rawurlencode($message);
                         })
-                        ->urlInNewTab()
+                        ->openUrlInNewTab()
                         ->visible(fn (Customer $record): bool => filled($record->phone)),
                     Action::make('redeem_points')
                         ->label('استبدال نقاط')
@@ -187,7 +188,7 @@ class CustomersTable
 
                             Notification::make()
                                 ->title('نجاح العملية')
-                                ->body("تم تحويل النقاط بنجاح إلى رصيد بقيمة {$credit->amount} جنيه!")
+                                ->body("تم تحويل النقاط بنجاح إلى رصيد بقيمة {$credit->amount} ".TenantLocale::currencySymbol().'!')
                                 ->success()
                                 ->send();
                         })

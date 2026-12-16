@@ -82,7 +82,7 @@ class AdminPanelProvider extends PanelProvider
                 <div style="display: flex; align-items: center; gap: 12px; white-space: nowrap;">
                     <img src="'.asset('images/favicon.svg').'" style="height: 2.5rem; width: auto; flex-shrink: 0;" alt="Logo">
                     <span class="brand-logo-text text-gray-950 dark:text-white" style="font-size: 1.25rem; font-weight: bold; line-height: 1;">
-                        '.$this->resolveTenantBrandName().'
+                        '.e($this->resolveTenantBrandName()).'
                     </span>
                 </div>
             '))
@@ -109,7 +109,7 @@ class AdminPanelProvider extends PanelProvider
                 MenuItem::make()
                     ->label('غلق الوردية الحالية')
                     ->url(fn (): string => route('filament.admin.resources.tenant.shifts.shifts.close', [
-                        'record' => Shift::currentOpenShift()?->id ?? 0,
+                        'record' => Shift::currentOpenShiftId() ?? 0,
                     ]))
                     ->icon('heroicon-o-lock-closed')
                     ->color('danger')
@@ -343,17 +343,18 @@ class AdminPanelProvider extends PanelProvider
 
     protected function configureBroadcasting(): void
     {
+        $clientScheme = (string) config('broadcasting.connections.reverb.client.scheme', 'http');
         $isSecure = request()->secure()
             || request()->header('X-Forwarded-Proto') === 'https'
-            || env('VITE_REVERB_SCHEME') === 'https'
-            || env('REVERB_SCHEME') === 'https';
+            || $clientScheme === 'https';
 
-        $host = env('VITE_REVERB_HOST') && ! in_array(env('VITE_REVERB_HOST'), ['127.0.0.1', 'localhost'], true)
-            ? (string) env('VITE_REVERB_HOST')
-            : (request()->getHost() ?: (string) env('REVERB_HOST', '127.0.0.1'));
+        $configuredHost = (string) config('broadcasting.connections.reverb.client.host', '127.0.0.1');
+        $host = $configuredHost !== '' && ! in_array($configuredHost, ['127.0.0.1', 'localhost'], true)
+            ? $configuredHost
+            : (request()->getHost() ?: $configuredHost);
 
-        $clientPort = $isSecure ? 443 : (int) (env('VITE_REVERB_PORT') ?: env('REVERB_PORT', 8080));
-        $key = (string) (env('VITE_REVERB_APP_KEY') ?: (config('broadcasting.connections.reverb.key') ?: env('REVERB_APP_KEY', '')));
+        $clientPort = $isSecure ? 443 : (int) config('broadcasting.connections.reverb.client.port', 8080);
+        $key = (string) (config('broadcasting.connections.reverb.client.key') ?: config('broadcasting.connections.reverb.key', ''));
 
         Config::set('filament.broadcasting.echo.key', $key);
         Config::set('filament.broadcasting.echo.wsHost', $host);
